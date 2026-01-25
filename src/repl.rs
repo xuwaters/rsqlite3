@@ -9,7 +9,7 @@ use rustyline::Editor;
 
 use crate::cli_state::CliState;
 use crate::completion::SqlCompleter;
-use crate::dot_commands;
+use crate::dot_commands::{self, CommandResult};
 use crate::sql_executor;
 
 pub struct Repl {
@@ -62,14 +62,33 @@ impl Repl {
             match readline {
                 Ok(line) => {
                     // Process the line
-                    if let Err(e) = self.process_line(&line) {
-                        eprintln!("Error: {}", e);
-
-                        // Clear buffer on error if bail mode is off
-                        if self.state.bail {
-                            return Err(e);
+                    match self.process_line(&line) {
+                        Ok(CommandResult::Quit) => break,
+                        Ok(CommandResult::ChangeDb(path)) => {
+                            // Reconnect
+                            match Connection::open(&path) {
+                                Ok(conn) => {
+                                    self.conn = conn;
+                                    self.state.database_path = path.clone();
+                                    // Refresh completer
+                                    let mut completer =
+                                        SqlCompleter::new(path.display().to_string());
+                                    let _ = completer.refresh_cache();
+                                    self.editor.set_helper(Some(completer));
+                                    println!("Connected to {}", path.display());
+                                }
+                                Err(e) => eprintln!("Error opening database: {}", e),
+                            }
                         }
-                        self.sql_buffer.clear();
+                        Ok(CommandResult::Continue) => {}
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            // Clear buffer on error if bail mode is off
+                            if self.state.bail {
+                                return Err(e);
+                            }
+                            self.sql_buffer.clear();
+                        }
                     }
                 }
                 Err(ReadlineError::Interrupted) => {
@@ -91,7 +110,7 @@ impl Repl {
         Ok(())
     }
 
-    fn process_line(&mut self, line: &str) -> Result<()> {
+    fn process_line(&mut self, line: &str) -> Result<CommandResult> {
         let trimmed = line.trim();
 
         // Check if it's a dot command
@@ -119,10 +138,10 @@ impl Repl {
             sql_executor::execute(&self.conn, &sql, &mut self.state)?;
         }
 
-        Ok(())
+        Ok(CommandResult::Continue)
     }
 
-    fn process_dot_command(&mut self, command: &str) -> Result<()> {
+    fn process_dot_command(&mut self, command: &str) -> Result<CommandResult> {
         let result = dot_commands::execute(&self.conn, command, &mut self.state);
 
         // Refresh completion cache after certain commands

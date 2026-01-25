@@ -469,3 +469,21 @@ fn test_cmd_bail() {
     let result = execute(&conn, ".bail invalid", &mut state);
     assert!(result.is_err());
 }
+
+// ===================
+// cmd_open tests
+// ===================
+
+#[test]
+fn test_cmd_open() {
+    let conn = create_test_db();
+    let mut state = create_test_state();
+
+    let result = execute(&conn, ".open new_db.sqlite", &mut state).unwrap();
+    match result {
+        CommandResult::ChangeDb(path) => {
+            assert_eq!(path, PathBuf::from("new_db.sqlite"));
+        }
+        _ => panic!("Expected ChangeDb result"),
+    }
+}

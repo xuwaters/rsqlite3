@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use anyhow::{anyhow, Context, Result};
 use rusqlite::Connection;
 
@@ -5,91 +7,203 @@ use crate::cli_state::{CliState, OutputMode};
 use crate::db;
 use crate::sql_highlight;
 
+/// Result of executing a dot command
+#[derive(Debug, PartialEq)]
+pub enum CommandResult {
+    /// Continue REPL loop
+    Continue,
+    /// Exit REPL loop
+    Quit,
+    /// Change database connection
+    ChangeDb(PathBuf),
+}
+
+/// Enum representing all supported dot commands
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotCommand {
+    Quit,
+    Exit,
+    Help,
+    Tables,
+    Schema,
+    Mode,
+    Headers,
+    Show,
+    Dump,
+    Output,
+    Read,
+    Databases,
+    Separator,
+    NullValue,
+    Import,
+    Timer,
+    Echo,
+    Width,
+    Bail,
+    Open,
+}
+
+impl DotCommand {
+    pub fn all() -> &'static [DotCommand] {
+        &[
+            DotCommand::Quit,
+            DotCommand::Exit,
+            DotCommand::Help,
+            DotCommand::Tables,
+            DotCommand::Schema,
+            DotCommand::Mode,
+            DotCommand::Headers,
+            DotCommand::Show,
+            DotCommand::Dump,
+            DotCommand::Output,
+            DotCommand::Read,
+            DotCommand::Databases,
+            DotCommand::Separator,
+            DotCommand::NullValue,
+            DotCommand::Import,
+            DotCommand::Timer,
+            DotCommand::Echo,
+            DotCommand::Width,
+            DotCommand::Bail,
+            DotCommand::Open,
+        ]
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DotCommand::Quit => ".quit",
+            DotCommand::Exit => ".exit",
+            DotCommand::Help => ".help",
+            DotCommand::Tables => ".tables",
+            DotCommand::Schema => ".schema",
+            DotCommand::Mode => ".mode",
+            DotCommand::Headers => ".headers",
+            DotCommand::Show => ".show",
+            DotCommand::Dump => ".dump",
+            DotCommand::Output => ".output",
+            DotCommand::Read => ".read",
+            DotCommand::Databases => ".databases",
+            DotCommand::Separator => ".separator",
+            DotCommand::NullValue => ".nullvalue",
+            DotCommand::Import => ".import",
+            DotCommand::Timer => ".timer",
+            DotCommand::Echo => ".echo",
+            DotCommand::Width => ".width",
+            DotCommand::Bail => ".bail",
+            DotCommand::Open => ".open",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            ".quit" => Some(DotCommand::Quit),
+            ".exit" => Some(DotCommand::Exit),
+            ".help" => Some(DotCommand::Help),
+            ".tables" => Some(DotCommand::Tables),
+            ".schema" => Some(DotCommand::Schema),
+            ".mode" => Some(DotCommand::Mode),
+            ".headers" => Some(DotCommand::Headers),
+            ".show" => Some(DotCommand::Show),
+            ".dump" => Some(DotCommand::Dump),
+            ".output" => Some(DotCommand::Output),
+            ".read" => Some(DotCommand::Read),
+            ".databases" => Some(DotCommand::Databases),
+            ".separator" => Some(DotCommand::Separator),
+            ".nullvalue" => Some(DotCommand::NullValue),
+            ".import" => Some(DotCommand::Import),
+            ".timer" => Some(DotCommand::Timer),
+            ".echo" => Some(DotCommand::Echo),
+            ".width" => Some(DotCommand::Width),
+            ".bail" => Some(DotCommand::Bail),
+            ".open" => Some(DotCommand::Open),
+            _ => None,
+        }
+    }
+}
+
 /// Execute a dot command
-pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result<()> {
+pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result<CommandResult> {
     let parts: Vec<&str> = command.split_whitespace().collect();
 
     if parts.is_empty() {
         return Err(anyhow!("Empty command"));
     }
 
-    match parts[0] {
-        // Tier 1 commands
-        ".quit" | ".exit" => {
-            std::process::exit(0);
+    let cmd_enum = DotCommand::from_str(parts[0])
+        .ok_or_else(|| anyhow!("Unknown command: {}. Enter \".help\" for help", parts[0]))?;
+
+    match cmd_enum {
+        DotCommand::Quit | DotCommand::Exit => {
+            return Ok(CommandResult::Quit);
         }
-        ".help" => {
+        DotCommand::Help => {
             print_help(state)?;
         }
-        ".tables" => {
+        DotCommand::Tables => {
             cmd_tables(conn, state, parts.get(1).copied())?;
         }
-        ".schema" => {
+        DotCommand::Schema => {
             cmd_schema(conn, state, parts.get(1).copied())?;
         }
-        ".mode" => {
+        DotCommand::Mode => {
             cmd_mode(state, parts.get(1).copied())?;
         }
-        ".headers" => {
+        DotCommand::Headers => {
             cmd_headers(state, parts.get(1).copied())?;
         }
-        ".show" => {
+        DotCommand::Show => {
             cmd_show(state)?;
         }
-
-        // Tier 2 commands
-        ".dump" => {
+        DotCommand::Dump => {
             cmd_dump(conn, state, parts.get(1).copied())?;
         }
-        ".output" => {
+        DotCommand::Output => {
             cmd_output(state, parts.get(1).copied())?;
         }
-        ".read" => {
+        DotCommand::Read => {
             if let Some(file) = parts.get(1) {
                 cmd_read(conn, state, file)?;
             } else {
                 return Err(anyhow!("Usage: .read FILE"));
             }
         }
-        ".databases" => {
+        DotCommand::Databases => {
             cmd_databases(conn, state)?;
         }
-        ".separator" => {
+        DotCommand::Separator => {
             cmd_separator(state, parts.get(1).copied())?;
         }
-        ".nullvalue" => {
+        DotCommand::NullValue => {
             cmd_nullvalue(state, parts.get(1).copied())?;
         }
-        ".import" => {
+        DotCommand::Import => {
             if parts.len() < 3 {
                 return Err(anyhow!("Usage: .import FILE TABLE"));
             }
             cmd_import(conn, state, parts[1], parts[2])?;
         }
-
-        // Timer and echo
-        ".timer" => {
+        DotCommand::Timer => {
             cmd_timer(state, parts.get(1).copied())?;
         }
-        ".echo" => {
+        DotCommand::Echo => {
             cmd_echo(state, parts.get(1).copied())?;
         }
-        ".width" => {
+        DotCommand::Width => {
             cmd_width(state, &parts[1..])?;
         }
-        ".bail" => {
+        DotCommand::Bail => {
             cmd_bail(state, parts.get(1).copied())?;
         }
-
-        _ => {
-            return Err(anyhow!(
-                "Unknown command: {}. Enter \".help\" for help",
-                parts[0]
-            ));
+        DotCommand::Open => {
+            if let Some(path) = parts.get(1) {
+                return Ok(CommandResult::ChangeDb(PathBuf::from(path)));
+            } else {
+                return Err(anyhow!("Usage: .open FILENAME"));
+            }
         }
     }
 
-    Ok(())
+    Ok(CommandResult::Continue)
 }
 
 fn print_help(state: &mut CliState) -> Result<()> {
@@ -105,6 +219,7 @@ fn print_help(state: &mut CliState) -> Result<()> {
 .mode MODE             Set output mode
                        MODE is one of: csv, column, json, line, list, markdown, table
 .nullvalue STRING      Use STRING in place of NULL values
+.open FILE             Close existing database and reopen FILE
 .output FILE           Send output to FILE (or stdout if FILE is omitted)
 .quit                  Exit this program
 .read FILE             Read input from FILE
@@ -124,7 +239,6 @@ fn cmd_tables(conn: &Connection, state: &mut CliState, pattern: Option<&str>) ->
     let tables = db::get_tables(conn)?;
 
     let filtered: Vec<String> = if let Some(pat) = pattern {
-        // Simple pattern matching (could be enhanced with wildcards)
         tables.into_iter().filter(|t| t.contains(pat)).collect()
     } else {
         tables
@@ -138,7 +252,6 @@ fn cmd_tables(conn: &Connection, state: &mut CliState, pattern: Option<&str>) ->
 }
 
 fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> Result<()> {
-    // Check if highlighting should be applied (only when outputting to terminal)
     let use_highlight = state.color_enabled && state.output_file.is_none();
 
     let highlight = |sql: &str| -> String {
@@ -149,31 +262,27 @@ fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> R
         }
     };
 
-    // Query sqlite_master for all schema objects (tables, indexes, views, triggers)
-    // This matches the behavior of the original sqlite3 .schema command
     let sql = if table.is_some() {
-        // Show schema for specific table and its associated indexes/triggers
-        "SELECT sql FROM sqlite_master \
-             WHERE (type='table' AND name=?1) \
-                OR (type='index' AND tbl_name=?1 AND sql IS NOT NULL) \
-                OR (type='trigger' AND tbl_name=?1) \
-                OR (type='view' AND name=?1) \
-             ORDER BY CASE type \
-                WHEN 'table' THEN 1 \
-                WHEN 'view' THEN 2 \
-                WHEN 'index' THEN 3 \
-                WHEN 'trigger' THEN 4 \
+        "SELECT sql FROM sqlite_master \"
+             WHERE (type='table' AND name=?1) \"
+                OR (type='index' AND tbl_name=?1 AND sql IS NOT NULL) \"
+                OR (type='trigger' AND tbl_name=?1) \"
+                OR (type='view' AND name=?1) \"
+             ORDER BY CASE type \"
+                WHEN 'table' THEN 1 \"
+                WHEN 'view' THEN 2 \"
+                WHEN 'index' THEN 3 \"
+                WHEN 'trigger' THEN 4 \"
              END, name"
             .to_string()
     } else {
-        // Show schema for all objects
-        "SELECT sql FROM sqlite_master \
-         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' \
-         ORDER BY CASE type \
-            WHEN 'table' THEN 1 \
-            WHEN 'view' THEN 2 \
-            WHEN 'index' THEN 3 \
-            WHEN 'trigger' THEN 4 \
+        "SELECT sql FROM sqlite_master \"
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' \"
+         ORDER BY CASE type \"
+            WHEN 'table' THEN 1 \"
+            WHEN 'view' THEN 2 \"
+            WHEN 'index' THEN 3 \"
+            WHEN 'trigger' THEN 4 \"
          END, name"
             .to_string()
     };
@@ -249,7 +358,6 @@ fn cmd_show(state: &mut CliState) -> Result<()> {
 }
 
 fn cmd_dump(conn: &Connection, state: &mut CliState, table: Option<&str>) -> Result<()> {
-    // Use the import_export module to generate SQL dump
     use crate::import_export;
 
     let tables = if let Some(t) = table {
@@ -258,7 +366,6 @@ fn cmd_dump(conn: &Connection, state: &mut CliState, table: Option<&str>) -> Res
         db::get_tables(conn)?
     };
 
-    // Generate dump to a temporary buffer
     let dump = import_export::generate_sql_dump(conn, Some(&tables), true)?;
     state.write_output(&dump)?;
 
@@ -276,15 +383,21 @@ fn cmd_read(conn: &Connection, state: &mut CliState, file: &str) -> Result<()> {
     let content =
         fs::read_to_string(file).with_context(|| format!("Failed to read file: {}", file))?;
 
-    // Execute each statement in the file
-    // Split by semicolons and execute
     for stmt in content.split(';') {
         let trimmed = stmt.trim();
         if !trimmed.is_empty() && !trimmed.starts_with('.') {
             let sql = format!("{};", trimmed);
             crate::sql_executor::execute(conn, &sql, state)?;
         } else if trimmed.starts_with('.') {
-            execute(conn, trimmed, state)?;
+            match execute(conn, trimmed, state)? {
+                CommandResult::ChangeDb(_) => {
+                    return Err(anyhow!("Cannot change database inside .read"));
+                }
+                CommandResult::Quit => {
+                    std::process::exit(0);
+                }
+                CommandResult::Continue => {}
+            }
         }
     }
 
@@ -292,7 +405,6 @@ fn cmd_read(conn: &Connection, state: &mut CliState, file: &str) -> Result<()> {
 }
 
 fn cmd_databases(conn: &Connection, state: &mut CliState) -> Result<()> {
-    // Query attached databases
     let mut stmt = conn.prepare("PRAGMA database_list")?;
     let mut rows = stmt.query([])?;
 
@@ -334,9 +446,7 @@ fn cmd_nullvalue(state: &mut CliState, value: Option<&str>) -> Result<()> {
 }
 
 fn cmd_import(conn: &Connection, _state: &mut CliState, file: &str, table: &str) -> Result<()> {
-    // Use the import_export module to import CSV
     use crate::import_export;
-
     import_export::import_csv(conn, file, table)?;
     Ok(())
 }
@@ -409,8 +519,6 @@ fn cmd_bail(state: &mut CliState, value: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Parse a boolean string value (on/off, 1/0, yes/no, true/false)
-/// Returns Some(true/false) for valid values, None for invalid
 pub fn parse_bool_arg(value: &str) -> Option<bool> {
     match value.to_lowercase().as_str() {
         "on" | "1" | "yes" | "true" => Some(true),
@@ -419,7 +527,6 @@ pub fn parse_bool_arg(value: &str) -> Option<bool> {
     }
 }
 
-/// Parse a dot command into its name and arguments
 pub fn parse_command(input: &str) -> Option<(&str, Vec<&str>)> {
     let parts: Vec<&str> = input.split_whitespace().collect();
     if parts.is_empty() || !parts[0].starts_with('.') {

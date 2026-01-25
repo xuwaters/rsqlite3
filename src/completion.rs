@@ -8,6 +8,7 @@ use rustyline::validate::Validator;
 use rustyline::Result as RustylineResult;
 use rustyline::{Context, Helper};
 
+use crate::dot_commands::DotCommand;
 use crate::lsp::{Position, SqlLspService};
 use crate::sql_highlight::SqlHighlighter;
 
@@ -74,26 +75,7 @@ impl SqlCompleter {
 
     /// Get dot commands
     fn get_dot_commands() -> Vec<&'static str> {
-        vec![
-            ".help",
-            ".quit",
-            ".exit",
-            ".tables",
-            ".schema",
-            ".mode",
-            ".headers",
-            ".show",
-            ".dump",
-            ".import",
-            ".output",
-            ".read",
-            ".databases",
-            ".separator",
-            ".nullvalue",
-            ".timer",
-            ".echo",
-            ".bail",
-        ]
+        DotCommand::all().iter().map(|c| c.as_str()).collect()
     }
 
     /// Get output mode names
