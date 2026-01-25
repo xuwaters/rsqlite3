@@ -12,6 +12,12 @@ pub enum InputMode {
 }
 
 #[derive(Debug, PartialEq)]
+pub enum EditorMode {
+    Normal,  // Vim-like normal mode - Enter executes query
+    Insert,  // Edit mode - normal text editing
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Focus {
     Sidebar,
     Results,

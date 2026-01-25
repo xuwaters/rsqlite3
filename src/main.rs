@@ -14,7 +14,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 use simplelog::*;
-use std::{error::Error, fs::File, io, path::PathBuf, time::Duration};
+use std::{env, error::Error, fs::File, io, path::PathBuf, time::Duration};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -28,12 +28,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
 
     // Initialize logging to file
-    let log_file = File::create("sqlitui.log")?;
-    WriteLogger::init(
-        LevelFilter::Debug,
-        Config::default(),
-        log_file,
-    )?;
+    if env::var("SQLITUI_LOG")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false)
+    {
+        let log_file = File::create("sqlitui.log")?;
+        WriteLogger::init(LevelFilter::Debug, Config::default(), log_file)?;
+    }
 
     log::info!("Starting sqlitui");
 
