@@ -200,7 +200,7 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
     let null_val = &state.null_value;
 
     // Calculate column widths with terminal size awareness
-    let term_width = terminal_size::terminal_size()
+    let _term_width = terminal_size::terminal_size()
         .map(|(w, _)| w.0 as usize)
         .unwrap_or(80);
 

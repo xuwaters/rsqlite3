@@ -6,14 +6,13 @@ mod import_export;
 mod output;
 mod repl;
 mod sql_executor;
-mod table_manager;
 
+use anyhow::{Context, Result};
 use clap::Parser;
 use rusqlite::Connection;
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process;
-use anyhow::{Context, Result};
 
 use cli_state::CliState;
 
@@ -94,7 +93,9 @@ fn run() -> Result<()> {
     let args = Args::parse();
 
     // Determine database path
-    let db_path = args.database.as_ref()
+    let db_path = args
+        .database
+        .as_ref()
         .map(|p| p.clone())
         .unwrap_or_else(|| PathBuf::from("database.db"));
 
@@ -206,9 +207,7 @@ fn configure_cli_state(state: &mut CliState, args: &Args) -> Result<()> {
         if let Some(mode) = cli_state::OutputMode::from_str(mode_str) {
             state.set_mode(mode);
         } else {
-            eprintln!(
-                "Error: mode should be one of: csv column json line list markdown table"
-            );
+            eprintln!("Error: mode should be one of: csv column json line list markdown table");
             process::exit(1);
         }
     }

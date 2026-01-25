@@ -234,8 +234,7 @@ src/
 ├── sql_executor.rs   - SQL execution with formatting
 ├── output.rs         - Output formatting system
 ├── dot_commands.rs   - Dot command handlers
-├── import_export.rs  - Import/export functionality
-└── table_manager.rs  - Table DDL operations
+└── import_export.rs  - Import/export functionality
 ```
 
 ### Building
