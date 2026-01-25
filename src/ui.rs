@@ -159,7 +159,18 @@ fn draw_query_editor(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) 
         Style::default()
     };
 
-    let title = " SQL Query - 'Tab' to Navigate, Ctrl+Enter to Run ";
+    let title = match app.editor_mode {
+        crate::app::EditorMode::Normal => " SQL Query (Normal) - 'i': Edit | Enter: Run ",
+        crate::app::EditorMode::Edit => " SQL Query (Edit) - ESC: Normal Mode ",
+    };
+
+    if app.editor_mode == crate::app::EditorMode::Normal {
+        app.editor
+            .set_cursor_style(Style::default().add_modifier(Modifier::REVERSED));
+    } else {
+        app.editor
+            .set_cursor_style(Style::default().bg(Color::Blue));
+    }
 
     let block = Block::default()
         .borders(Borders::ALL)

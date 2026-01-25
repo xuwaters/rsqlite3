@@ -236,32 +236,55 @@ fn run_app<B: ratatui::backend::Backend>(
 
                 match app.focus {
                     app::Focus::Editor => {
-                        // Log all Enter key presses for debugging
-                        if key.code == KeyCode::Enter {
-                            log::debug!("Enter key pressed in Editor - modifiers: {:?}, CTRL: {}, SUPER: {}, is_empty: {}",
-                                key.modifiers,
-                                key.modifiers.contains(KeyModifiers::CONTROL),
-                                key.modifiers.contains(KeyModifiers::SUPER),
-                                key.modifiers.is_empty());
-                        }
-
-                        // Ctrl+Enter or Cmd+Enter to execute query
-                        if key.code == KeyCode::Enter
-                            && (key.modifiers.contains(KeyModifiers::CONTROL)
-                                || key.modifiers.contains(KeyModifiers::SUPER))
-                        {
-                            log::info!("Executing query via Ctrl+Enter");
-                            app.execute_custom_query();
-                        } else if key.code == KeyCode::Enter && !key.modifiers.is_empty() {
-                            // Ignore other modified Enter keys (don't forward to textarea)
-                            // This prevents issues with textarea handling Ctrl+Enter
-                            log::debug!("Ignoring modified Enter key (not Ctrl/Super)");
-                        } else {
-                            // Forward all other keys to textarea
-                            if key.code == KeyCode::Enter {
-                                log::debug!("Forwarding plain Enter to textarea");
-                            }
-                            app.editor.input(key);
+                        match app.editor_mode {
+                            app::EditorMode::Normal => match key.code {
+                                KeyCode::Enter => {
+                                    app.execute_custom_query();
+                                }
+                                KeyCode::Char('i') => {
+                                    app.editor_mode = app::EditorMode::Edit;
+                                }
+                                KeyCode::Char('q') => {
+                                    app.should_quit = true;
+                                }
+                                KeyCode::Down => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Down)
+                                }
+                                KeyCode::Up => app.editor.move_cursor(tui_textarea::CursorMove::Up),
+                                KeyCode::Left => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Back)
+                                }
+                                KeyCode::Right => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Forward)
+                                }
+                                // Vim-like navigation
+                                KeyCode::Char('j') => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Down)
+                                }
+                                KeyCode::Char('k') => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Up)
+                                }
+                                KeyCode::Char('h') => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Back)
+                                }
+                                KeyCode::Char('l') => {
+                                    app.editor.move_cursor(tui_textarea::CursorMove::Forward)
+                                }
+                                KeyCode::Esc => {
+                                    // Optional: blur editor if needed, for now just consume it
+                                }
+                                KeyCode::Char(']') => app.next_tab(),
+                                KeyCode::Char('[') => app.prev_tab(),
+                                _ => {}
+                            },
+                            app::EditorMode::Edit => match key.code {
+                                KeyCode::Esc => {
+                                    app.editor_mode = app::EditorMode::Normal;
+                                }
+                                _ => {
+                                    app.editor.input(key);
+                                }
+                            },
                         }
                     }
                     app::Focus::DataGrid => match key.code {

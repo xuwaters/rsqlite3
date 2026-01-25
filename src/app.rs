@@ -27,6 +27,12 @@ pub enum Focus {
     CellEditor,
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum EditorMode {
+    Normal,
+    Edit,
+}
+
 pub struct App<'a> {
     pub db: Db,
     pub db_rx: Receiver<DbResponse>,
@@ -42,6 +48,7 @@ pub struct App<'a> {
     pub messages: Vec<String>,
 
     pub editor: TextArea<'a>,
+    pub editor_mode: EditorMode,
     pub table_scroll_state: (usize, usize),
 
     // Schema and history
@@ -83,6 +90,7 @@ impl<'a> App<'a> {
             last_error: None,
             messages: vec!["Ready".to_string()],
             editor,
+            editor_mode: EditorMode::Normal,
             table_scroll_state: (0, 0),
             structure: None,
             query_history: Vec::new(),
