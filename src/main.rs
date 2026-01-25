@@ -1,9 +1,9 @@
 mod app;
 mod db;
-mod ui;
-mod table_manager;
 mod dialogs;
 mod import_export;
+mod table_manager;
+mod ui;
 
 use app::App;
 use clap::Parser;
@@ -13,7 +13,8 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
-use std::{error::Error, io, path::PathBuf, time::Duration};
+use simplelog::*;
+use std::{error::Error, fs::File, io, path::PathBuf, time::Duration};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -25,6 +26,16 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
+
+    // Initialize logging to file
+    let log_file = File::create("sqlitui.log")?;
+    WriteLogger::init(
+        LevelFilter::Debug,
+        Config::default(),
+        log_file,
+    )?;
+
+    log::info!("Starting sqlitui");
 
     // setup terminal
     enable_raw_mode()?;
@@ -50,6 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("{:?}", err);
     }
 
+    log::info!("Shutting down sqlitui");
     Ok(())
 }
 
@@ -185,7 +197,10 @@ fn run_app<B: ratatui::backend::Backend>(
                 }
 
                 // Ctrl+D: Delete table (when sidebar focused)
-                if key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL) && app.focus == app::Focus::Sidebar {
+                if key.code == KeyCode::Char('d')
+                    && key.modifiers.contains(KeyModifiers::CONTROL)
+                    && app.focus == app::Focus::Sidebar
+                {
                     app.open_delete_table_dialog();
                     continue;
                 }
@@ -220,16 +235,31 @@ fn run_app<B: ratatui::backend::Backend>(
 
                 match app.focus {
                     app::Focus::Editor => {
-                        // Editor specific handling
+                        // Log all Enter key presses for debugging
+                        if key.code == KeyCode::Enter {
+                            log::debug!("Enter key pressed in Editor - modifiers: {:?}, CTRL: {}, SUPER: {}, is_empty: {}",
+                                key.modifiers,
+                                key.modifiers.contains(KeyModifiers::CONTROL),
+                                key.modifiers.contains(KeyModifiers::SUPER),
+                                key.modifiers.is_empty());
+                        }
 
-                        // Ctrl+Enter to execute
+                        // Ctrl+Enter or Cmd+Enter to execute query
                         if key.code == KeyCode::Enter
                             && (key.modifiers.contains(KeyModifiers::CONTROL)
                                 || key.modifiers.contains(KeyModifiers::SUPER))
                         {
+                            log::info!("Executing query via Ctrl+Enter");
                             app.execute_custom_query();
+                        } else if key.code == KeyCode::Enter && !key.modifiers.is_empty() {
+                            // Ignore other modified Enter keys (don't forward to textarea)
+                            // This prevents issues with textarea handling Ctrl+Enter
+                            log::debug!("Ignoring modified Enter key (not Ctrl/Super)");
                         } else {
-                            // Forward to textarea
+                            // Forward all other keys to textarea
+                            if key.code == KeyCode::Enter {
+                                log::debug!("Forwarding plain Enter to textarea");
+                            }
                             app.editor.input(key);
                         }
                     }

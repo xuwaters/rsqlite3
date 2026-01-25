@@ -26,3 +26,7 @@ thiserror = "1.0"
 
 # Filtering and validation
 regex = "1.10"
+
+# Logging
+log = "0.4"
+simplelog = "0.12"

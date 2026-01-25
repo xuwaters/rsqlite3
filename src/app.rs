@@ -316,7 +316,10 @@ impl<'a> App<'a> {
     pub fn execute_custom_query(&mut self) {
         let lines = self.editor.lines();
         let query = lines.join("\n");
+        log::debug!("execute_custom_query called - query length: {} chars, trimmed empty: {}",
+            query.len(), query.trim().is_empty());
         if !query.trim().is_empty() {
+            log::info!("Executing query: {}", query);
             self.log("Executing custom query...".to_string());
             self.query_history.push(query.clone());
             self.db.send(DbRequest::ExecuteQuery(query));
@@ -324,6 +327,8 @@ impl<'a> App<'a> {
             if self.query_history.len() > 50 {
                 self.query_history.remove(0);
             }
+        } else {
+            log::debug!("Query was empty, not executing");
         }
     }
 
