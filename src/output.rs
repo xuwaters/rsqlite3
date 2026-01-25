@@ -241,10 +241,11 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
             if i > 0 {
                 output.push_str("│");
             }
+            let truncated = truncate_string(header, widths[i]);
             let header_text = if use_color {
-                format!(" {} ", colorize_header(header, widths[i]))
+                format!(" {} ", colorize_header(&truncated, widths[i]))
             } else {
-                format!(" {:<width$} ", truncate_string(header, widths[i]), width = widths[i])
+                format!(" {:<width$} ", truncated, width = widths[i])
             };
             output.push_str(&header_text);
         }
@@ -271,6 +272,7 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
             let val = if cell == "NULL" { null_val } else { cell };
             let truncated = truncate_string(val, widths[i]);
 
+            // Colorize functions handle padding internally to avoid ANSI code width issues
             let cell_text = if use_color && cell == "NULL" {
                 format!(" {} ", colorize_null(&truncated, widths[i]))
             } else if use_color && row_idx % 2 == 1 {
@@ -319,19 +321,25 @@ fn truncate_string(s: &str, max_width: usize) -> String {
 /// Colorize header text
 fn colorize_header(text: &str, width: usize) -> String {
     use nu_ansi_term::Color;
-    format!("{:<width$}", Color::Cyan.bold().paint(text), width = width)
+    // Pad FIRST, then colorize to avoid ANSI codes affecting width
+    let padded = format!("{:<width$}", text, width = width);
+    Color::Cyan.bold().paint(padded).to_string()
 }
 
 /// Colorize NULL values
 fn colorize_null(text: &str, width: usize) -> String {
     use nu_ansi_term::Color;
-    format!("{:<width$}", Color::DarkGray.italic().paint(text), width = width)
+    // Pad FIRST, then colorize to avoid ANSI codes affecting width
+    let padded = format!("{:<width$}", text, width = width);
+    Color::DarkGray.italic().paint(padded).to_string()
 }
 
 /// Colorize alternating rows
 fn colorize_alt_row(text: &str, width: usize) -> String {
     use nu_ansi_term::Color;
-    format!("{:<width$}", Color::White.dimmed().paint(text), width = width)
+    // Pad FIRST, then colorize to avoid ANSI codes affecting width
+    let padded = format!("{:<width$}", text, width = width);
+    Color::White.dimmed().paint(padded).to_string()
 }
 
 /// Colorize footer
