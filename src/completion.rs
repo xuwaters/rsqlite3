@@ -5,11 +5,15 @@ use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::{Context, Helper};
 use rustyline::Result as RustylineResult;
+use std::borrow::Cow;
+
+use crate::sql_highlight::SqlHighlighter;
 
 pub struct SqlCompleter {
     db_path: String,
     cached_tables: Vec<String>,
     cached_columns: Vec<(String, String)>, // (table, column)
+    highlighter: SqlHighlighter,
 }
 
 impl Helper for SqlCompleter {}
@@ -17,7 +21,18 @@ impl Hinter for SqlCompleter {
     type Hint = String;
 }
 impl Validator for SqlCompleter {}
-impl Highlighter for SqlCompleter {}
+impl Highlighter for SqlCompleter {
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        if line.is_empty() {
+            return Cow::Borrowed(line);
+        }
+        Cow::Owned(self.highlighter.highlight_line(line))
+    }
+
+    fn highlight_char(&self, _line: &str, _pos: usize, _forced: bool) -> bool {
+        true
+    }
+}
 
 impl SqlCompleter {
     pub fn new(db_path: String) -> Self {
@@ -25,6 +40,7 @@ impl SqlCompleter {
             db_path,
             cached_tables: Vec::new(),
             cached_columns: Vec::new(),
+            highlighter: SqlHighlighter::new(),
         }
     }
 

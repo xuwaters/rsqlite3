@@ -3,6 +3,7 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::cli_state::{CliState, OutputMode};
 use crate::db;
+use crate::sql_highlight;
 
 /// Execute a dot command
 pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result<()> {
@@ -127,16 +128,29 @@ fn cmd_tables(conn: &Connection, state: &mut CliState, pattern: Option<&str>) ->
 }
 
 fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> Result<()> {
+    // Check if highlighting should be applied (only when outputting to terminal)
+    let use_highlight = state.color_enabled && state.output_file.is_none();
+
+    let highlight = |sql: &str| -> String {
+        if use_highlight {
+            sql_highlight::highlight_sql(sql)
+        } else {
+            sql.to_string()
+        }
+    };
+
     if let Some(table_name) = table {
         // Show schema for specific table
         let schema = db::get_schema(conn, table_name)?;
-        state.write_output(&schema.create_sql)?;
+        let output = highlight(&schema.create_sql);
+        state.write_output(&output)?;
     } else {
         // Show schema for all tables
         let tables = db::get_tables(conn)?;
         for table_name in tables {
             let schema = db::get_schema(conn, &table_name)?;
-            state.write_output(&schema.create_sql)?;
+            let output = highlight(&schema.create_sql);
+            state.write_output(&output)?;
             state.write_output("")?;
         }
     }

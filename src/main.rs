@@ -6,6 +6,7 @@ mod import_export;
 mod output;
 mod repl;
 mod sql_executor;
+mod sql_highlight;
 
 use anyhow::{Context, Result};
 use clap::Parser;
