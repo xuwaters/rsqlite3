@@ -202,6 +202,20 @@ impl<'a> App<'a> {
         };
     }
 
+    pub fn prev_tab(&mut self) {
+        self.active_tab = match self.active_tab {
+            MainTab::Data => MainTab::Structure,
+            MainTab::Query => MainTab::Data,
+            MainTab::Structure => MainTab::Query,
+        };
+        // Reset focus to appropriate element
+        match self.active_tab {
+            MainTab::Data => self.focus = Focus::Results,
+            MainTab::Query => self.focus = Focus::Editor,
+            MainTab::Structure => self.focus = Focus::Results, // Re-use Results focus for structure grid for now
+        }
+    }
+
     pub fn next_tab(&mut self) {
         self.active_tab = match self.active_tab {
             MainTab::Data => MainTab::Query,
