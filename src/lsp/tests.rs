@@ -578,3 +578,18 @@ fn test_repro_insert_into_suggestion() {
         "INTO should be suggested after 'INSERT '"
     );
 }
+
+#[test]
+fn test_repro_select_star_fr_from() {
+    let service = create_test_service();
+    // "SELECT * FR"
+    // We expect "FROM" to be suggested.
+    let completions = service.completion("SELECT * FR", Position::new(0, 11));
+
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+
+    assert!(
+        labels.contains(&"FROM"),
+        "FROM should be suggested after 'SELECT * FR'"
+    );
+}

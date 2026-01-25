@@ -271,26 +271,26 @@ fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> R
     };
 
     let sql = if table.is_some() {
-        "SELECT sql FROM sqlite_master \"
-             WHERE (type='table' AND name=?1) \"
-                OR (type='index' AND tbl_name=?1 AND sql IS NOT NULL) \"
-                OR (type='trigger' AND tbl_name=?1) \"
-                OR (type='view' AND name=?1) \"
-             ORDER BY CASE type \"
-                WHEN 'table' THEN 1 \"
-                WHEN 'view' THEN 2 \"
-                WHEN 'index' THEN 3 \"
-                WHEN 'trigger' THEN 4 \"
+        "SELECT sql FROM sqlite_master \
+             WHERE (type='table' AND name=?1) \
+                OR (type='index' AND tbl_name=?1 AND sql IS NOT NULL) \
+                OR (type='trigger' AND tbl_name=?1) \
+                OR (type='view' AND name=?1) \
+             ORDER BY CASE type \
+                WHEN 'table' THEN 1 \
+                WHEN 'view' THEN 2 \
+                WHEN 'index' THEN 3 \
+                WHEN 'trigger' THEN 4 \
              END, name"
             .to_string()
     } else {
-        "SELECT sql FROM sqlite_master \"
-         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' \"
-         ORDER BY CASE type \"
-            WHEN 'table' THEN 1 \"
-            WHEN 'view' THEN 2 \"
-            WHEN 'index' THEN 3 \"
-            WHEN 'trigger' THEN 4 \"
+        "SELECT sql FROM sqlite_master \
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' \
+         ORDER BY CASE type \
+            WHEN 'table' THEN 1 \
+            WHEN 'view' THEN 2 \
+            WHEN 'index' THEN 3 \
+            WHEN 'trigger' THEN 4 \
          END, name"
             .to_string()
     };

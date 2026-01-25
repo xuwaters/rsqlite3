@@ -904,6 +904,14 @@ impl SqlLspService {
                         items.push(CompletionItem::table(alias.clone()));
                     }
                 }
+
+                // Suggest keywords that can follow a column expression
+                // e.g. FROM, AS, WHERE, GROUP, ORDER, LIMIT
+                for kw in ["FROM", "AS", "WHERE", "GROUP", "ORDER", "LIMIT"] {
+                    if kw.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::keyword(kw));
+                    }
+                }
             }
             SqlContext::TypeContext => {
                 // Suggest types

@@ -515,3 +515,28 @@ fn test_output_auto_mode_switch() {
     assert_eq!(state.output_mode, OutputMode::Table); // Restored
     assert!(state.saved_output_mode.is_none());
 }
+
+// ===================
+// cmd_schema tests
+// ===================
+
+#[test]
+fn test_cmd_schema_all() {
+    let conn = create_test_db();
+    let mut state = create_test_state();
+    // Redirect output to a buffer if possible, or just check Result
+    let result = cmd_schema(&conn, &mut state, None);
+    assert!(result.is_ok(), "cmd_schema failed: {:?}", result.err());
+}
+
+#[test]
+fn test_cmd_schema_table() {
+    let conn = create_test_db();
+    let mut state = create_test_state();
+    let result = cmd_schema(&conn, &mut state, Some("users"));
+    assert!(
+        result.is_ok(),
+        "cmd_schema for table failed: {:?}",
+        result.err()
+    );
+}
