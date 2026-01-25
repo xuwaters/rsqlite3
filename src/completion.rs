@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use rusqlite::Connection;
 use rustyline::completion::{Completer, Pair};
-use rustyline::highlight::Highlighter;
+use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::Result as RustylineResult;
@@ -32,7 +32,7 @@ impl Highlighter for SqlCompleter {
         Cow::Owned(self.highlighter.highlight_line(line))
     }
 
-    fn highlight_char(&self, _line: &str, _pos: usize, _forced: bool) -> bool {
+    fn highlight_char(&self, _line: &str, _pos: usize, _kind: CmdKind) -> bool {
         true
     }
 }
