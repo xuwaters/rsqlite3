@@ -11,12 +11,12 @@ A drop-in replacement for the sqlite3 CLI written in Rust with enhanced features
 - ✅ Full compatibility with standard sqlite3 commands
 
 ### Output Formats
-- **list** - Pipe-separated values (default)
+- **table** - Beautiful box-drawing table (default, with headers)
+- **list** - Pipe-separated values
 - **csv** - Comma-separated values with proper quoting
-- **column** - Aligned columns with headers
+- **column** - Aligned columns
 - **json** - JSON array output
 - **line** - One value per line
-- **table** - Box-drawing table (like MySQL)
 - **markdown** - Markdown table format
 
 ### Dot Commands (Tier 1 & 2)
@@ -209,8 +209,10 @@ rsqlite3 aims to be a drop-in replacement for the standard sqlite3 CLI. Most com
 
 ### Differences from sqlite3
 
-- Enhanced output formatting (table, markdown modes)
+- **Default output mode**: Table mode with headers (sqlite3 uses list mode without headers)
+- Enhanced output formatting (beautiful tables, markdown mode)
 - Optional color output (with `--color` flag)
+- Auto-detected color support
 - Written in Rust for improved safety and maintainability
 
 ## Development

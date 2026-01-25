@@ -56,8 +56,8 @@ pub struct CliState {
 impl CliState {
     pub fn new(database_path: PathBuf) -> Self {
         Self {
-            output_mode: OutputMode::List,
-            show_headers: false,
+            output_mode: OutputMode::Table,
+            show_headers: true,
             separator: "|".to_string(),
             null_value: "".to_string(),
             echo: false,
