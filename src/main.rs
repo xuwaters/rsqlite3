@@ -3,6 +3,7 @@ mod completion;
 mod db;
 mod dot_commands;
 mod import_export;
+mod lsp;
 mod output;
 mod repl;
 mod sql_executor;

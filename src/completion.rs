@@ -7,12 +7,12 @@ use rustyline::Result as RustylineResult;
 use rustyline::{Context, Helper};
 use std::borrow::Cow;
 
+use crate::lsp::{Position, SqlLspService};
 use crate::sql_highlight::SqlHighlighter;
 
 pub struct SqlCompleter {
     db_path: String,
-    cached_tables: Vec<String>,
-    cached_columns: Vec<(String, String)>, // (table, column)
+    lsp: SqlLspService,
     highlighter: SqlHighlighter,
 }
 
@@ -38,8 +38,7 @@ impl SqlCompleter {
     pub fn new(db_path: String) -> Self {
         Self {
             db_path,
-            cached_tables: Vec::new(),
-            cached_columns: Vec::new(),
+            lsp: SqlLspService::new(),
             highlighter: SqlHighlighter::new(),
         }
     }
@@ -51,10 +50,15 @@ impl SqlCompleter {
         tables: Vec<String>,
         columns: Vec<(String, String)>,
     ) -> Self {
+        // Convert to LSP column format: (table, name, type, pk, nullable)
+        let lsp_columns: Vec<(String, String, String, bool, bool)> = columns
+            .into_iter()
+            .map(|(table, name)| (table, name, "TEXT".to_string(), false, true))
+            .collect();
+
         Self {
             db_path,
-            cached_tables: tables,
-            cached_columns: columns,
+            lsp: SqlLspService::with_cache(tables, lsp_columns),
             highlighter: SqlHighlighter::new(),
         }
     }
@@ -62,23 +66,129 @@ impl SqlCompleter {
     /// Refresh table and column cache from database
     pub fn refresh_cache(&mut self) -> rusqlite::Result<()> {
         if let Ok(conn) = Connection::open(&self.db_path) {
-            // Get all tables
-            self.cached_tables = crate::db::get_tables(&conn)?;
-
-            // Get all columns for each table
-            self.cached_columns.clear();
-            for table in &self.cached_tables {
-                if let Ok(schema) = crate::db::get_schema(&conn, table) {
-                    for col in schema.columns {
-                        self.cached_columns.push((table.clone(), col.name));
-                    }
-                }
-            }
+            self.lsp.refresh_schema(&conn)?;
         }
         Ok(())
     }
 
-    /// Get SQL keywords
+    /// Get dot commands
+    fn get_dot_commands() -> Vec<&'static str> {
+        vec![
+            ".help",
+            ".quit",
+            ".exit",
+            ".tables",
+            ".schema",
+            ".mode",
+            ".headers",
+            ".show",
+            ".dump",
+            ".import",
+            ".output",
+            ".read",
+            ".databases",
+            ".separator",
+            ".nullvalue",
+            ".timer",
+            ".echo",
+            ".bail",
+        ]
+    }
+
+    /// Get output mode names
+    fn get_output_modes() -> Vec<&'static str> {
+        vec!["list", "csv", "column", "json", "line", "table", "markdown"]
+    }
+
+    /// Get on/off options
+    fn get_on_off() -> Vec<&'static str> {
+        vec!["on", "off"]
+    }
+
+    /// Handle dot command completions (REPL-specific)
+    fn get_dot_command_completions(&self, line: &str, pos: usize) -> Option<Vec<String>> {
+        let before_cursor = &line[..pos];
+        let words: Vec<&str> = before_cursor.split_whitespace().collect();
+
+        // Only handle lines starting with dot
+        if !before_cursor.trim_start().starts_with('.') {
+            return None;
+        }
+
+        if !words.is_empty() {
+            let dot_cmd = words[0].to_lowercase();
+
+            // Check if there's a space after the dot command
+            let has_space_after_cmd = before_cursor.ends_with(' ') || words.len() >= 2;
+
+            if has_space_after_cmd {
+                // .schema [TABLE] - suggest table names
+                if dot_cmd == ".schema" {
+                    return Some(self.lsp.get_tables().to_vec());
+                }
+
+                // .dump [TABLE] - suggest table names
+                if dot_cmd == ".dump" {
+                    return Some(self.lsp.get_tables().to_vec());
+                }
+
+                // .mode [MODE] - suggest output modes
+                if dot_cmd == ".mode" {
+                    return Some(
+                        Self::get_output_modes()
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect(),
+                    );
+                }
+
+                // .headers on|off - suggest on/off
+                if dot_cmd == ".headers" {
+                    return Some(Self::get_on_off().iter().map(|s| s.to_string()).collect());
+                }
+
+                // .timer on|off - suggest on/off
+                if dot_cmd == ".timer" {
+                    return Some(Self::get_on_off().iter().map(|s| s.to_string()).collect());
+                }
+
+                // .echo on|off - suggest on/off
+                if dot_cmd == ".echo" {
+                    return Some(Self::get_on_off().iter().map(|s| s.to_string()).collect());
+                }
+
+                // .import FILE TABLE - suggest table names on second argument
+                if dot_cmd == ".import" && words.len() >= 3 {
+                    return Some(self.lsp.get_tables().to_vec());
+                }
+            }
+        }
+
+        // Default: suggest dot commands themselves
+        Some(
+            Self::get_dot_commands()
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        )
+    }
+
+    /// Detect context and provide appropriate completions
+    fn get_context_completions(&self, line: &str, pos: usize) -> Vec<String> {
+        // First check if this is a dot command
+        if let Some(completions) = self.get_dot_command_completions(line, pos) {
+            return completions;
+        }
+
+        // Use LSP for SQL completions
+        let lsp_completions = self.lsp.completion(line, Position::new(0, pos as u32));
+
+        // Convert LSP CompletionItems to strings
+        lsp_completions.into_iter().map(|item| item.label).collect()
+    }
+
+    // Keep these methods for test compatibility
+    #[cfg(test)]
     fn get_sql_keywords() -> Vec<&'static str> {
         vec![
             "SELECT",
@@ -172,156 +282,6 @@ impl SqlCompleter {
             "AUTOINCREMENT",
             "EXPLAIN",
         ]
-    }
-
-    /// Get dot commands
-    fn get_dot_commands() -> Vec<&'static str> {
-        vec![
-            ".help",
-            ".quit",
-            ".exit",
-            ".tables",
-            ".schema",
-            ".mode",
-            ".headers",
-            ".show",
-            ".dump",
-            ".import",
-            ".output",
-            ".read",
-            ".databases",
-            ".separator",
-            ".nullvalue",
-            ".timer",
-            ".echo",
-            ".bail",
-        ]
-    }
-
-    /// Get output mode names
-    fn get_output_modes() -> Vec<&'static str> {
-        vec!["list", "csv", "column", "json", "line", "table", "markdown"]
-    }
-
-    /// Get on/off options
-    fn get_on_off() -> Vec<&'static str> {
-        vec!["on", "off"]
-    }
-
-    /// Detect context and provide appropriate completions
-    fn get_context_completions(&self, line: &str, pos: usize) -> Vec<String> {
-        let before_cursor = &line[..pos];
-        let words: Vec<&str> = before_cursor.split_whitespace().collect();
-
-        if words.is_empty() {
-            return Vec::new();
-        }
-
-        let _last_word = words.last().unwrap_or(&"");
-
-        // If line starts with dot, handle dot command completions
-        if before_cursor.trim_start().starts_with('.') {
-            // Check if we have a complete dot command (with or without arguments)
-            if words.len() >= 1 {
-                let dot_cmd = words[0].to_lowercase();
-
-                // Check if there's a space after the dot command (indicating we want to complete an argument)
-                // or if we already have started typing an argument (words.len() >= 2)
-                let has_space_after_cmd = before_cursor.ends_with(' ') || words.len() >= 2;
-
-                if has_space_after_cmd {
-                    // .schema [TABLE] - suggest table names
-                    if dot_cmd == ".schema" {
-                        return self.cached_tables.iter().cloned().collect();
-                    }
-
-                    // .dump [TABLE] - suggest table names
-                    if dot_cmd == ".dump" {
-                        return self.cached_tables.iter().cloned().collect();
-                    }
-
-                    // .mode [MODE] - suggest output modes
-                    if dot_cmd == ".mode" {
-                        return Self::get_output_modes()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect();
-                    }
-
-                    // .headers on|off - suggest on/off
-                    if dot_cmd == ".headers" {
-                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
-                    }
-
-                    // .timer on|off - suggest on/off
-                    if dot_cmd == ".timer" {
-                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
-                    }
-
-                    // .echo on|off - suggest on/off
-                    if dot_cmd == ".echo" {
-                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
-                    }
-
-                    // .import FILE TABLE - suggest table names on second argument
-                    if dot_cmd == ".import" && words.len() >= 3 {
-                        return self.cached_tables.iter().cloned().collect();
-                    }
-                }
-            }
-
-            // Otherwise, suggest dot commands themselves
-            return Self::get_dot_commands()
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-        }
-
-        // Detect context based on previous words
-        let mut completions = Vec::new();
-
-        // After FROM, JOIN, UPDATE, INTO, TABLE - suggest table names
-        if words.len() >= 2 {
-            let prev_word = words[words.len() - 2].to_uppercase();
-            if prev_word == "FROM"
-                || prev_word == "JOIN"
-                || prev_word == "UPDATE"
-                || prev_word == "INTO"
-                || prev_word == "TABLE"
-            {
-                completions.extend(self.cached_tables.iter().cloned());
-                return completions;
-            }
-        }
-
-        // After SELECT, WHERE - suggest column names or keywords
-        if words.len() >= 2 {
-            let prev_word = words[words.len() - 2].to_uppercase();
-            if prev_word == "SELECT" || prev_word == "WHERE" || prev_word == "SET" {
-                // Add column names from all tables
-                for (_, col) in &self.cached_columns {
-                    if !completions.contains(col) {
-                        completions.push(col.clone());
-                    }
-                }
-
-                // Also add some common keywords
-                completions.extend(vec![
-                    "COUNT".to_string(),
-                    "SUM".to_string(),
-                    "AVG".to_string(),
-                    "MAX".to_string(),
-                    "MIN".to_string(),
-                ]);
-                return completions;
-            }
-        }
-
-        // Default: suggest SQL keywords and table names
-        completions.extend(Self::get_sql_keywords().iter().map(|s| s.to_string()));
-        completions.extend(self.cached_tables.iter().cloned());
-
-        completions
     }
 }
 

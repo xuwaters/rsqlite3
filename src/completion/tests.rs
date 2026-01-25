@@ -70,14 +70,16 @@ fn test_get_output_modes() {
 }
 
 // ===================
-// get_context_completions tests
+// get_context_completions tests (via LSP)
 // ===================
 
 #[test]
 fn test_context_completions_empty() {
     let completer = create_test_completer();
     let completions = completer.get_context_completions("", 0);
-    assert!(completions.is_empty());
+    // LSP returns default completions (keywords + tables) for empty input
+    // This is valid behavior for autocomplete
+    assert!(completions.contains(&"SELECT".to_string()));
 }
 
 #[test]
@@ -145,13 +147,11 @@ fn test_context_completions_dot_dump_arg() {
 #[test]
 fn test_context_completions_after_from() {
     let completer = create_test_completer();
-    // When typing a partial word after FROM, the second-to-last word is "FROM"
+    // When typing a partial word after FROM, LSP filters by prefix "u"
     let completions = completer.get_context_completions("SELECT * FROM u", 15);
 
-    // Should suggest table names
+    // Should suggest tables starting with 'u'
     assert!(completions.contains(&"users".to_string()));
-    assert!(completions.contains(&"orders".to_string()));
-    assert!(completions.contains(&"products".to_string()));
 
     // Should not contain SQL keywords (context-specific)
     assert!(!completions.contains(&"SELECT".to_string()));
@@ -160,13 +160,12 @@ fn test_context_completions_after_from() {
 #[test]
 fn test_context_completions_after_from_space() {
     let completer = create_test_completer();
-    // When just a space after FROM (no partial word), it falls to default
+    // When just a space after FROM (no partial word)
     let completions = completer.get_context_completions("SELECT * FROM ", 14);
 
-    // With only trailing space, words = ["SELECT", "*", "FROM"], so
-    // prev_word = words[1] = "*", not "FROM" - falls to default completions
-    // Default includes SQL keywords and table names
+    // Should suggest all tables (empty prefix)
     assert!(completions.contains(&"users".to_string()));
+    assert!(completions.contains(&"orders".to_string()));
 }
 
 #[test]
@@ -175,7 +174,7 @@ fn test_context_completions_after_join() {
     // Typing partial word after JOIN
     let completions = completer.get_context_completions("SELECT * FROM users JOIN o", 26);
 
-    // Should suggest table names
+    // Should suggest tables starting with 'o'
     assert!(completions.contains(&"orders".to_string()));
 }
 
@@ -185,7 +184,7 @@ fn test_context_completions_after_update() {
     // Typing partial word after UPDATE
     let completions = completer.get_context_completions("UPDATE u", 8);
 
-    // Should suggest table names
+    // Should suggest tables starting with 'u'
     assert!(completions.contains(&"users".to_string()));
 }
 
@@ -195,48 +194,44 @@ fn test_context_completions_after_into() {
     // Typing partial word after INTO
     let completions = completer.get_context_completions("INSERT INTO u", 13);
 
-    // Should suggest table names
+    // Should suggest tables starting with 'u'
     assert!(completions.contains(&"users".to_string()));
 }
 
 #[test]
 fn test_context_completions_after_select() {
     let completer = create_test_completer();
-    // Typing partial word after SELECT
+    // Typing partial word after SELECT - LSP filters by prefix "i"
     let completions = completer.get_context_completions("SELECT i", 8);
 
-    // Should suggest column names
+    // Should suggest column names starting with 'i'
     assert!(completions.contains(&"id".to_string()));
-    assert!(completions.contains(&"name".to_string()));
-    assert!(completions.contains(&"email".to_string()));
 
-    // Should also suggest aggregate functions
-    assert!(completions.contains(&"COUNT".to_string()));
-    assert!(completions.contains(&"SUM".to_string()));
+    // Should not contain columns not starting with 'i'
+    assert!(!completions.contains(&"name".to_string()));
 }
 
 #[test]
 fn test_context_completions_after_where() {
     let completer = create_test_completer();
-    // Typing partial word after WHERE
+    // Typing partial word after WHERE - LSP filters by prefix "i"
     let completions = completer.get_context_completions("SELECT * FROM users WHERE i", 27);
 
-    // Should suggest column names
+    // Should suggest column names starting with 'i'
     assert!(completions.contains(&"id".to_string()));
-    assert!(completions.contains(&"name".to_string()));
 }
 
 #[test]
 fn test_context_completions_default_sql() {
     let completer = create_test_completer();
+    // LSP filters by prefix "SEL"
     let completions = completer.get_context_completions("SEL", 3);
 
-    // Should include SQL keywords
+    // Should include SELECT keyword (matches prefix)
     assert!(completions.contains(&"SELECT".to_string()));
-    assert!(completions.contains(&"FROM".to_string()));
 
-    // Should also include table names
-    assert!(completions.contains(&"users".to_string()));
+    // FROM doesn't match "SEL" prefix
+    assert!(!completions.contains(&"FROM".to_string()));
 }
 
 // ===================
