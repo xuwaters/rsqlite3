@@ -51,7 +51,7 @@ A drop-in replacement for the sqlite3 CLI written in Rust with enhanced features
 
 ```bash
 git clone <repository-url>
-cd sqlitui
+cd rsqlite3
 cargo build --release
 ```
 
@@ -268,7 +268,7 @@ Contributions are welcome! Please feel free to submit issues or pull requests.
 
 ## Acknowledgments
 
-This project was originally a TUI (Terminal User Interface) for SQLite called `sqlitui`. It has been completely rewritten as a sqlite3 CLI replacement with enhanced features.
+It has been completely rewritten as a sqlite3 CLI replacement with enhanced features.
 
 Built with:
 - [rusqlite](https://github.com/rusqlite/rusqlite) - SQLite bindings for Rust
