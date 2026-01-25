@@ -288,6 +288,7 @@ fn test_value_to_string_integer() {
     assert_eq!(result, "0");
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn test_value_to_string_real() {
     let result = value_to_string(ValueRef::Real(3.14));
