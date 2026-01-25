@@ -6,6 +6,7 @@ use std::thread;
 #[derive(Debug)]
 pub enum DbRequest {
     GetTables,
+    GetSchema(String),
     ExecuteQuery(String),
 }
 
@@ -13,6 +14,7 @@ pub enum DbRequest {
 pub enum DbResponse {
     TablesList(Vec<String>),
     QueryResult(QueryParams),
+    SchemaResult(SchemaInfo),
     Error(String),
     RowsAffected(usize),
 }
@@ -21,6 +23,45 @@ pub enum DbResponse {
 pub struct QueryParams {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableColumn {
+    pub cid: i64,
+    pub name: String,
+    pub type_: String,
+    pub notnull: bool,
+    pub dflt_value: Option<String>,
+    pub pk: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableIndex {
+    pub seq: i64,
+    pub name: String,
+    pub unique: bool,
+    pub origin: String,
+    pub partial: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableForeignKey {
+    pub id: i64,
+    pub seq: i64,
+    pub table: String,
+    pub from: String,
+    pub to: String,
+    pub on_update: String,
+    pub on_delete: String,
+    pub match_: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaInfo {
+    pub columns: Vec<TableColumn>,
+    pub indexes: Vec<TableIndex>,
+    pub foreign_keys: Vec<TableForeignKey>,
+    pub create_sql: String,
 }
 
 pub struct Db {
@@ -44,6 +85,17 @@ impl Db {
                                 match res {
                                     Ok(tables) => {
                                         let _ = tx_response.send(DbResponse::TablesList(tables));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::GetSchema(table) => {
+                                let res = get_schema(&conn, &table);
+                                match res {
+                                    Ok(info) => {
+                                        let _ = tx_response.send(DbResponse::SchemaResult(info));
                                     }
                                     Err(e) => {
                                         let _ = tx_response.send(DbResponse::Error(e.to_string()));
@@ -96,11 +148,6 @@ fn get_tables(conn: &Connection) -> Result<Vec<String>> {
 
 fn execute_query(conn: &Connection, sql: &str) -> Result<DbResponse> {
     // Basic check to see if it's a SELECT (or similar) or a modification
-    // This is naive; rusqlite's execute vs prepare depends on intent.
-    // We can try prepare first; if it has columns, it's a query.
-    // If it fails or returns strict 0 cols, maybe use execute.
-    // Actually, `stmt.column_count()` is reliable.
-
     let mut stmt = conn.prepare(sql)?;
     if stmt.column_count() > 0 {
         // It's a query that returns data
@@ -137,11 +184,80 @@ fn execute_query(conn: &Connection, sql: &str) -> Result<DbResponse> {
         }))
     } else {
         // It's a modification (UPDATE, DELETE, INSERT, etc.)
-        // drop stmt to avoid borrow issues if we need to re-prepare (though we don't here)
         drop(stmt);
         let affected = conn.execute(sql, [])?;
         Ok(DbResponse::RowsAffected(affected))
     }
+}
+
+fn get_schema(conn: &Connection, table: &str) -> Result<SchemaInfo> {
+    // 1. Get Columns
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info('{}')", table))?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TableColumn {
+            cid: row.get(0)?,
+            name: row.get(1)?,
+            type_: row.get(2)?,
+            notnull: row.get::<_, i64>(3)? != 0,
+            dflt_value: row.get(4)?,
+            pk: row.get::<_, i64>(5)? != 0,
+        })
+    })?;
+    let mut columns = Vec::new();
+    for col in rows {
+        columns.push(col?);
+    }
+
+    // 2. Get Indexes
+    let mut stmt = conn.prepare(&format!("PRAGMA index_list('{}')", table))?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TableIndex {
+            seq: row.get(0)?,
+            name: row.get(1)?,
+            unique: row.get::<_, i64>(2)? != 0,
+            origin: row.get(3)?,
+            partial: row.get::<_, i64>(4)? != 0,
+        })
+    })?;
+    let mut indexes = Vec::new();
+    for idx in rows {
+        indexes.push(idx?);
+    }
+
+    // 3. Get Foreign Keys
+    let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list('{}')", table))?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TableForeignKey {
+            id: row.get(0)?,
+            seq: row.get(1)?,
+            table: row.get(2)?,
+            from: row.get(3)?,
+            to: row.get(4)?,
+            on_update: row.get(5)?,
+            on_delete: row.get(6)?,
+            match_: row.get(7)?,
+        })
+    })?;
+    let mut foreign_keys = Vec::new();
+    for fk in rows {
+        foreign_keys.push(fk?);
+    }
+
+    // 4. Get Create SQL
+    let mut stmt = conn.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1")?;
+    let mut rows = stmt.query(rusqlite::params![table])?;
+    let create_sql = if let Some(row) = rows.next()? {
+        row.get::<_, String>(0)?
+    } else {
+        String::new()
+    };
+
+    Ok(SchemaInfo {
+        columns,
+        indexes,
+        foreign_keys,
+        create_sql,
+    })
 }
 
 #[cfg(test)]

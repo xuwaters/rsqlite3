@@ -1,4 +1,4 @@
-use crate::app::{App, Focus, InputMode, MainTab};
+use crate::app::{App, Focus, MainTab};
 use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
@@ -8,14 +8,23 @@ use ratatui::{
 };
 
 pub fn draw(f: &mut Frame, app: &mut App) {
-    // Global Layout: Sidebar (Left) | Main (Right)
+    // Global Layout: Top (Tabs+Content) | Bottom (Logs)
     let global_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(0),    // Main Content
+            Constraint::Length(8), // Logs
+        ])
+        .split(f.area());
+
+    // Main Content: Sidebar (Left) | Main Panel (Right)
+    let content_chunks = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
             Constraint::Percentage(20), // Sidebar
             Constraint::Percentage(80), // Main Panel
         ])
-        .split(f.area());
+        .split(global_chunks[0]);
 
     // -- Sidebar --
     let items: Vec<ListItem> = app
@@ -47,26 +56,25 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         )
         .highlight_symbol("> ");
 
-    f.render_stateful_widget(tables_list, global_chunks[0], &mut state);
+    f.render_stateful_widget(tables_list, content_chunks[0], &mut state);
 
     // -- Main Panel Layout --
     // Top: Tabs
     // Middle: Content
-    // Bottom: Logs
-    let main_chunks = Layout::default()
+    let main_panel_chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3), // Tabs
             Constraint::Min(0),    // Content
-            Constraint::Length(7), // Logs
         ])
-        .split(global_chunks[1]);
+        .split(content_chunks[1]);
 
     // 1. Tabs
-    let tab_titles = vec![" Data ", " Query "];
+    let tab_titles = vec![" Data ", " Query ", " Structure "];
     let active_tab_index = match app.active_tab {
         MainTab::Data => 0,
         MainTab::Query => 1,
+        MainTab::Structure => 2,
     };
 
     let tabs = Tabs::new(tab_titles)
@@ -78,10 +86,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         );
 
-    f.render_widget(tabs, main_chunks[0]);
+    f.render_widget(tabs, main_panel_chunks[0]);
 
     // 2. Content
-    let content_area = main_chunks[1];
+    let content_area = main_panel_chunks[1];
 
     match app.active_tab {
         MainTab::Data => {
@@ -89,51 +97,57 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             draw_results_table(f, app, content_area);
         }
         MainTab::Query => {
-            // Split: Editor (Top) | Results (Bottom)
-            let query_chunks = Layout::default()
+            // Split: Editor | History (Top) | Results (Bottom)
+            // Wait, "Query History" typically side-by-side with Editor or separate.
+            // Let's do:
+            // Top: Editor (70%) | History (30%)
+            // Bottom: Results
+
+            let query_vertical_chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(10), // Editor
-                    Constraint::Min(0),     // Results
+                    Constraint::Percentage(50), // Editor + History
+                    Constraint::Percentage(50), // Results
                 ])
                 .split(content_area);
 
-            draw_query_editor(f, app, query_chunks[0]);
-            draw_results_table(f, app, query_chunks[1]);
+            let query_top_horizontal = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(70), // Editor
+                    Constraint::Percentage(30), // History
+                ])
+                .split(query_vertical_chunks[0]);
+
+            draw_query_editor(f, app, query_top_horizontal[0]);
+            draw_query_history(f, app, query_top_horizontal[1]);
+            draw_results_table(f, app, query_vertical_chunks[1]);
+        }
+        MainTab::Structure => {
+            draw_structure_view(f, app, content_area);
         }
     }
 
-    // 3. Logs
-    draw_logs(f, app, main_chunks[2]);
+    // 3. Logs (Global Bottom)
+    draw_logs(f, app, global_chunks[1]);
 }
 
 fn draw_query_editor(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
-    let is_insert = matches!(app.input_mode, InputMode::Insert);
-
     let editor_border_style = if app.focus == Focus::Editor {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(Color::Green)
     } else {
         Style::default()
     };
 
-    let title = if is_insert {
-        " SQL Query (Insert) - 'Esc' to Normal, Ctrl+Enter to Run "
-    } else {
-        " SQL Query (Normal) - 'i' to Edit, Ctrl+Enter to Run "
-    };
+    let title = " SQL Query - 'Tab' to Navigate, Ctrl+Enter to Run ";
 
-    app.query_textarea.set_block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(title)
-            .border_style(editor_border_style)
-            .style(if is_insert {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
-    );
-    f.render_widget(&app.query_textarea, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .border_style(editor_border_style);
+
+    app.editor.set_block(block);
+    f.render_widget(&app.editor, area);
 }
 
 fn draw_results_table(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
@@ -189,13 +203,6 @@ fn draw_results_table(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect)
 }
 
 fn draw_logs(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
-    let status_bg = match app.input_mode {
-        InputMode::Normal => Color::Blue,
-        InputMode::Insert => Color::Yellow,
-    };
-
-    let mode_str = format!(" Mode: {:?} ", app.input_mode);
-
     // Take the last (height - 2) messages
     let log_height = area.height as usize - 2;
     let skip = app.messages.len().saturating_sub(log_height);
@@ -217,10 +224,66 @@ fn draw_logs(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
         .collect();
 
     let logs_block =
-        List::new(log_items).block(Block::default().borders(Borders::ALL).title(Span::styled(
-            format!(" Logs | {}", mode_str),
-            Style::default().bg(status_bg).fg(Color::Black),
-        )));
+        List::new(log_items).block(Block::default().borders(Borders::ALL).title(" Logs "));
 
     f.render_widget(logs_block, area);
+}
+
+fn draw_structure_view(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
+    if let Some(info) = &app.structure {
+        // Simple list of columns for now
+        // Header
+        let header_cells = ["CID", "Name", "Type", "NotNull", "Default", "PK"]
+            .iter()
+            .map(|h| ratatui::widgets::Cell::from(*h).style(Style::default().fg(Color::Yellow)));
+        let header = Row::new(header_cells).height(1).bottom_margin(1);
+
+        // Rows
+        let rows = info.columns.iter().map(|col| {
+            let cells = vec![
+                col.cid.to_string(),
+                col.name.clone(),
+                col.type_.clone(),
+                col.notnull.to_string(),
+                col.dflt_value.clone().unwrap_or_else(|| "NULL".to_string()),
+                col.pk.to_string(),
+            ];
+            Row::new(cells.into_iter().map(ratatui::widgets::Cell::from))
+        });
+
+        // Define constraints based on content
+        let constraints = vec![
+            Constraint::Length(4),      // CID
+            Constraint::Percentage(20), // Name
+            Constraint::Percentage(15), // Type
+            Constraint::Length(10),     // NotNull
+            Constraint::Percentage(15), // Default
+            Constraint::Length(5),      // PK
+        ];
+
+        let table = Table::new(rows, constraints).header(header).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Table Structure "),
+        );
+
+        f.render_widget(table, area);
+    } else {
+        let p = Paragraph::new("No schema loaded. Select a table and switch to Structure tab.")
+            .block(Block::default().borders(Borders::ALL).title(" Structure "));
+        f.render_widget(p, area);
+    }
+}
+
+fn draw_query_history(f: &mut Frame, app: &mut App, area: ratatui::layout::Rect) {
+    let items: Vec<ListItem> = app
+        .query_history
+        .iter()
+        .map(|q| ListItem::new(Line::from(vec![Span::raw(q)])))
+        .collect();
+
+    let block = Block::default().borders(Borders::ALL).title(" History ");
+
+    let list = List::new(items).block(block);
+    f.render_widget(list, area);
 }

@@ -2,7 +2,7 @@ mod app;
 mod db;
 mod ui;
 
-use app::{App, InputMode};
+use app::App;
 use clap::Parser;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers},
@@ -63,92 +63,66 @@ fn run_app<B: ratatui::backend::Backend>(
         // 2. Poll for input (with timeout to allow tick updates)
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
-                match app.input_mode {
-                    InputMode::Normal => {
-                        match key.code {
-                            KeyCode::Char('q') => app.should_quit = true,
-                            KeyCode::Char('i') => {
-                                app.focus = app::Focus::Editor;
-                                app.input_mode = InputMode::Insert;
-                            }
-                            KeyCode::Char('e') => {
-                                app.focus = app::Focus::Editor;
-                                app.input_mode = InputMode::Insert;
-                            }
-                            KeyCode::Char('j') | KeyCode::Down => {
-                                app.on_down();
-                            }
-                            KeyCode::Char('k') | KeyCode::Up => {
-                                app.on_up();
-                            }
-                            KeyCode::Char('h') | KeyCode::Left => {
-                                if key.modifiers.contains(KeyModifiers::SHIFT) {
-                                    app.next_tab();
-                                } else {
-                                    app.on_left();
-                                }
-                            }
-                            KeyCode::Char('l') | KeyCode::Right => {
-                                if key.modifiers.contains(KeyModifiers::SHIFT) {
-                                    app.next_tab();
-                                } else {
-                                    app.on_right();
-                                }
-                            }
-                            KeyCode::Tab => {
-                                app.toggle_focus();
-                            }
-                            KeyCode::BackTab => {
-                                app.toggle_focus();
-                            }
-                            // Switch Tabs
-                            KeyCode::Char(']') => {
-                                app.next_tab();
-                            }
-                            KeyCode::F(5) | KeyCode::F(9) => {
-                                app.execute_custom_query();
-                            }
-                            KeyCode::Enter => {
-                                if key.modifiers.contains(KeyModifiers::CONTROL)
-                                    || key.modifiers.contains(KeyModifiers::SUPER)
-                                {
-                                    app.execute_custom_query();
-                                } else if app.focus == app::Focus::Sidebar {
-                                    app.execute_selected_table_query();
-                                    // Auto-switch to Data tab
-                                    app.active_tab = app::MainTab::Data;
-                                    app.focus = app::Focus::Results;
-                                }
-                            }
-                            _ => {}
+                // Global Shortcuts
+                if key.code == KeyCode::F(9) {
+                    app.execute_custom_query();
+                    continue;
+                }
+
+                // Tab Navigation
+                if key.code == KeyCode::Tab {
+                    app.toggle_focus();
+                    continue;
+                }
+                if key.code == KeyCode::BackTab {
+                    app.toggle_focus();
+                    continue;
+                }
+
+                // Exit check (Ctrl+C)
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.should_quit = true;
+                    continue;
+                }
+
+                match app.focus {
+                    app::Focus::Editor => {
+                        // Editor specific handling
+
+                        // Ctrl+Enter to execute
+                        if key.code == KeyCode::Enter
+                            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                                || key.modifiers.contains(KeyModifiers::SUPER))
+                        {
+                            app.execute_custom_query();
+                        } else {
+                            // Forward to textarea
+                            app.editor.input(key);
                         }
                     }
-                    InputMode::Insert => match key.code {
-                        KeyCode::Esc => {
-                            app.input_mode = InputMode::Normal;
+                    _ => match key.code {
+                        KeyCode::Char('q') => {
+                            app.should_quit = true;
                         }
-                        KeyCode::F(5) | KeyCode::F(9) => {
-                            app.execute_custom_query();
-                        }
-                        KeyCode::Tab => {
-                            app.autocomplete();
-                        }
+                        KeyCode::Down => app.on_down(),
+                        KeyCode::Up => app.on_up(),
+                        KeyCode::Left => app.on_left(),
+                        KeyCode::Right => app.on_right(),
                         KeyCode::Enter => {
-                            if key.modifiers.contains(KeyModifiers::CONTROL)
-                                || key.modifiers.contains(KeyModifiers::SUPER)
-                            {
-                                app.execute_custom_query();
-                            } else {
-                                app.query_textarea.input(key);
+                            if app.focus == app::Focus::Sidebar {
+                                app.execute_selected_table_query();
+                                app.active_tab = app::MainTab::Data;
+                                app.focus = app::Focus::Results;
+                            } else if app.focus == app::Focus::History {
+                                app.load_history_to_editor();
                             }
                         }
-                        _ => {
-                            app.query_textarea.input(key);
-                        }
+                        KeyCode::Char(']') => app.next_tab(),
+                        _ => {}
                     },
                 }
             }
         }
-    }
+    } // Close while loop
     Ok(())
 }

@@ -1,26 +1,21 @@
 use crate::db::{Db, DbRequest, DbResponse, QueryParams};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use tui_textarea::{CursorMove, Input, TextArea};
-
-#[derive(Debug, PartialEq)]
-pub enum InputMode {
-    Normal,
-    Insert,
-}
+use tui_textarea::TextArea;
 
 #[derive(Debug, PartialEq)]
 pub enum Focus {
     Sidebar,
     Results,
     Editor,
+    History,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum MainTab {
     Data,
     Query,
+    Structure,
 }
 
 pub struct App<'a> {
@@ -38,8 +33,13 @@ pub struct App<'a> {
     pub last_error: Option<String>,
     pub messages: Vec<String>,
 
-    pub query_textarea: TextArea<'a>,
+    pub editor: TextArea<'a>,
     pub table_scroll_state: (usize, usize),
+
+    // New fields
+    pub structure: Option<crate::db::SchemaInfo>,
+    pub query_history: Vec<String>,
+    pub history_scroll_state: usize,
 }
 
 impl<'a> App<'a> {
@@ -47,8 +47,8 @@ impl<'a> App<'a> {
         let (tx, rx) = std::sync::mpsc::channel();
         let db = Db::new(db_path, tx);
 
-        let mut textarea = TextArea::default();
-        textarea.set_placeholder_text("Enter SQL query... (Press 'i' to edit, Ctrl+Enter to run)");
+        let mut editor = TextArea::default();
+        editor.insert_str("SELECT * FROM sqlite_master;");
 
         db.send(DbRequest::GetTables);
 
@@ -57,15 +57,18 @@ impl<'a> App<'a> {
             db_rx: rx,
             input_mode: InputMode::Normal,
             focus: Focus::Sidebar,
-            active_tab: MainTab::Query, // Default to Query like Heidi? Or Data? Let's say Query.
+            active_tab: MainTab::Query,
             should_quit: false,
             tables: Vec::new(),
             selected_table_index: 0,
             current_query_results: None,
             last_error: None,
             messages: vec!["Ready".to_string()],
-            query_textarea: textarea,
+            editor,
             table_scroll_state: (0, 0),
+            structure: None,
+            query_history: Vec::new(),
+            history_scroll_state: 0,
         }
     }
 
@@ -89,7 +92,7 @@ impl<'a> App<'a> {
                     self.current_query_results = Some(results);
                     self.log("Query executed successfully".to_string());
                     self.last_error = None;
-                    self.table_scroll_state = (0, 0);
+                    // self.table_scroll_state = (0, 0); // Don't reset if just refreshing?
                     self.focus = Focus::Results;
                 }
                 DbResponse::RowsAffected(n) => {
@@ -97,6 +100,10 @@ impl<'a> App<'a> {
                     self.log(format!("Rows affected: {}", n));
                     self.last_error = None;
                     self.db.send(DbRequest::GetTables);
+                }
+                DbResponse::SchemaResult(info) => {
+                    self.structure = Some(info);
+                    self.log("Schema fetched".to_string());
                 }
                 DbResponse::Error(e) => {
                     self.last_error = Some(e.clone());
@@ -108,12 +115,7 @@ impl<'a> App<'a> {
 
     pub fn toggle_focus(&mut self) {
         self.focus = match self.focus {
-            Focus::Sidebar => Focus::Results, // Map Results logic to Current Tab Main Element?
-            // If Data tab: Results is the grid.
-            // If Query tab: Editor is top?
-            // Keep cycle simple: Sidebar -> Results -> Editor -> Sidebar
-            // But if Data tab, "Editor" doesn't exist?
-            // Handle logical focus based on tab?
+            Focus::Sidebar => Focus::Results,
             Focus::Results => {
                 if self.active_tab == MainTab::Query {
                     Focus::Editor
@@ -121,19 +123,22 @@ impl<'a> App<'a> {
                     Focus::Sidebar
                 }
             }
-            Focus::Editor => Focus::Sidebar,
+            Focus::Editor => Focus::History,
+            Focus::History => Focus::Sidebar,
         };
     }
 
     pub fn next_tab(&mut self) {
         self.active_tab = match self.active_tab {
             MainTab::Data => MainTab::Query,
-            MainTab::Query => MainTab::Data,
+            MainTab::Query => MainTab::Structure,
+            MainTab::Structure => MainTab::Data,
         };
         // Reset focus to appropriate element
         match self.active_tab {
             MainTab::Data => self.focus = Focus::Results,
             MainTab::Query => self.focus = Focus::Editor,
+            MainTab::Structure => self.focus = Focus::Results, // Re-use Results focus for structure grid for now
         }
     }
 
@@ -141,7 +146,8 @@ impl<'a> App<'a> {
         match self.focus {
             Focus::Sidebar => self.previous_table(),
             Focus::Results => self.scroll_up(),
-            Focus::Editor => self.query_textarea.move_cursor(CursorMove::Up),
+            Focus::Editor => {} // Handled by textarea
+            Focus::History => self.prev_history(),
         }
     }
 
@@ -149,20 +155,17 @@ impl<'a> App<'a> {
         match self.focus {
             Focus::Sidebar => self.next_table(),
             Focus::Results => self.scroll_down(),
-            Focus::Editor => self.query_textarea.move_cursor(CursorMove::Down),
+            Focus::Editor => {} // Handled by textarea
+            Focus::History => self.next_history(),
         }
     }
 
     pub fn on_left(&mut self) {
-        if self.focus == Focus::Editor {
-            self.query_textarea.move_cursor(CursorMove::Back);
-        }
+        // Handled by textarea if focus is Editor
     }
 
     pub fn on_right(&mut self) {
-        if self.focus == Focus::Editor {
-            self.query_textarea.move_cursor(CursorMove::Forward);
-        }
+        // Handled by textarea
     }
 
     fn next_table(&mut self) {
@@ -197,77 +200,60 @@ impl<'a> App<'a> {
 
     pub fn execute_selected_table_query(&mut self) {
         if let Some(table) = self.tables.get(self.selected_table_index) {
-            let sql = format!("SELECT * FROM {}", table);
-            self.log(format!("Executing: {}", sql));
-            self.db.send(DbRequest::ExecuteQuery(sql.clone()));
-            self.query_textarea = TextArea::from(vec![sql]);
+            match self.active_tab {
+                MainTab::Structure => {
+                    self.db.send(DbRequest::GetSchema(table.clone()));
+                    self.log(format!("Fetching schema for: {}", table));
+                }
+                _ => {
+                    let sql = format!("SELECT * FROM {}", table);
+                    self.log(format!("Executing: {}", sql));
+                    self.db.send(DbRequest::ExecuteQuery(sql.clone()));
+                    self.editor = TextArea::default();
+                    self.editor.insert_str(&sql);
+                }
+            }
         }
     }
 
     pub fn execute_custom_query(&mut self) {
-        let lines = self.query_textarea.lines();
+        let lines = self.editor.lines();
         let query = lines.join("\n");
         if !query.trim().is_empty() {
             self.log("Executing custom query...".to_string());
+            self.query_history.push(query.clone());
             self.db.send(DbRequest::ExecuteQuery(query));
+            // Keep history limited?
+            if self.query_history.len() > 50 {
+                self.query_history.remove(0);
+            }
         }
     }
 
-    pub fn autocomplete(&mut self) {
-        let (row, col) = self.query_textarea.cursor();
-        let lines = self.query_textarea.lines();
-        if row >= lines.len() {
-            return;
+    // Autocomplete removed for now as tui-textarea handles input differently
+    pub fn next_history(&mut self) {
+        if !self.query_history.is_empty()
+            && self.history_scroll_state < self.query_history.len() - 1
+        {
+            self.history_scroll_state += 1;
         }
+    }
 
-        let line = &lines[row];
-        if col == 0 {
-            return;
+    pub fn prev_history(&mut self) {
+        if self.history_scroll_state > 0 {
+            self.history_scroll_state -= 1;
         }
+    }
 
-        let prefix_end = col;
-        let mut prefix_start = col;
-
-        for (i, c) in line[..col].char_indices().rev() {
-            if !c.is_alphanumeric() && c != '_' {
-                break;
+    pub fn load_history_to_editor(&mut self) {
+        if !self.query_history.is_empty() {
+            if let Some(query) = self.query_history.get(self.history_scroll_state) {
+                // self.editor.set_text(query.clone()); // Not available in tui-textarea
+                self.editor = TextArea::default();
+                self.editor.insert_str(query);
+                self.focus = Focus::Editor;
+                self.log("Loaded query from history".to_string());
             }
-            prefix_start = i;
-        }
-
-        if prefix_start == prefix_end {
-            return;
-        }
-
-        let prefix = &line[prefix_start..prefix_end];
-        let prefix_lower = prefix.to_lowercase();
-
-        let mut candidates = vec![
-            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
-            "DROP", "CREATE", "TABLE", "ORDER", "BY", "LIMIT", "JOIN", "ON", "GROUP", "HAVING",
-            "AS", "AND", "OR", "NOT", "NULL", "PRIMARY", "KEY", "INTEGER", "TEXT", "REAL",
-        ];
-
-        let table_refs: Vec<&str> = self.tables.iter().map(|s| s.as_str()).collect();
-        candidates.extend(table_refs);
-
-        let mut matches: Vec<&str> = candidates
-            .into_iter()
-            .filter(|c| c.to_lowercase().starts_with(&prefix_lower))
-            .collect();
-
-        if !matches.is_empty() {
-            matches.sort();
-            let completion = matches[0];
-
-            // Delete suffix via Backspace
-            for _ in 0..prefix.len() {
-                self.query_textarea.input(Input::from(KeyEvent::new(
-                    KeyCode::Backspace,
-                    KeyModifiers::NONE,
-                )));
-            }
-            self.query_textarea.insert_str(completion);
         }
     }
 }
