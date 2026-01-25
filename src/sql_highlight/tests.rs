@@ -128,6 +128,19 @@ fn test_highlight_keywords() {
     }
 }
 
+#[test]
+fn test_highlight_ends_with_reset() {
+    let highlighter = SqlHighlighter::new();
+    let result = highlighter.highlight_line("SELECT * FROM users");
+
+    // It should end with reset code to prevent color bleeding to prompt
+    // \x1b[0m is the standard reset code
+    assert!(
+        result.ends_with("\x1b[0m"),
+        "Highlighted string should end with reset code"
+    );
+}
+
 /// Helper function to strip ANSI escape codes from a string
 fn strip_ansi_codes(s: &str) -> String {
     let mut result = String::new();

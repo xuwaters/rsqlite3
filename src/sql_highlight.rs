@@ -32,7 +32,11 @@ impl SqlHighlighter {
         let mut highlighter = HighlightLines::new(syntax, theme);
 
         match highlighter.highlight_line(line, &self.syntax_set) {
-            Ok(ranges) => as_24_bit_terminal_escaped(&ranges[..], false),
+            Ok(ranges) => {
+                let mut escaped = as_24_bit_terminal_escaped(&ranges[..], false);
+                escaped.push_str("\x1b[0m");
+                escaped
+            }
             Err(_) => line.to_string(),
         }
     }

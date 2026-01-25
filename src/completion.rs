@@ -35,6 +35,15 @@ impl Highlighter for SqlCompleter {
     fn highlight_char(&self, _line: &str, _pos: usize, _kind: CmdKind) -> bool {
         true
     }
+
+    fn highlight_prompt<'b, 's: 'b, 'p: 'b>(
+        &'s self,
+        prompt: &'p str,
+        default: bool,
+    ) -> Cow<'b, str> {
+        let _ = default;
+        Cow::Borrowed(prompt)
+    }
 }
 
 impl SqlCompleter {
