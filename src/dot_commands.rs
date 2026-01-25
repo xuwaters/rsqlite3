@@ -139,19 +139,50 @@ fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> R
         }
     };
 
-    if let Some(table_name) = table {
-        // Show schema for specific table
-        let schema = db::get_schema(conn, table_name)?;
-        let output = highlight(&schema.create_sql);
-        state.write_output(&output)?;
+    // Query sqlite_master for all schema objects (tables, indexes, views, triggers)
+    // This matches the behavior of the original sqlite3 .schema command
+    let sql = if table.is_some() {
+        // Show schema for specific table and its associated indexes/triggers
+        "SELECT sql FROM sqlite_master \
+             WHERE (type='table' AND name=?1) \
+                OR (type='index' AND tbl_name=?1 AND sql IS NOT NULL) \
+                OR (type='trigger' AND tbl_name=?1) \
+                OR (type='view' AND name=?1) \
+             ORDER BY CASE type \
+                WHEN 'table' THEN 1 \
+                WHEN 'view' THEN 2 \
+                WHEN 'index' THEN 3 \
+                WHEN 'trigger' THEN 4 \
+             END, name".to_string()
     } else {
-        // Show schema for all tables
-        let tables = db::get_tables(conn)?;
-        for table_name in tables {
-            let schema = db::get_schema(conn, &table_name)?;
-            let output = highlight(&schema.create_sql);
-            state.write_output(&output)?;
-            state.write_output("")?;
+        // Show schema for all objects
+        "SELECT sql FROM sqlite_master \
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' \
+         ORDER BY CASE type \
+            WHEN 'table' THEN 1 \
+            WHEN 'view' THEN 2 \
+            WHEN 'index' THEN 3 \
+            WHEN 'trigger' THEN 4 \
+         END, name".to_string()
+    };
+
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = if table.is_some() {
+        stmt.query(rusqlite::params![table.unwrap()])?
+    } else {
+        stmt.query([])?
+    };
+
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        let create_sql: Option<String> = row.get(0)?;
+        if let Some(sql) = create_sql {
+            if !first {
+                state.write_output("")?;
+            }
+            first = false;
+            let output = highlight(&sql);
+            state.write_output(&format!("{};", output))?;
         }
     }
 
