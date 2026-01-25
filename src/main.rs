@@ -1,342 +1,244 @@
-mod app;
+mod cli_state;
 mod db;
-mod dialogs;
+mod dot_commands;
 mod import_export;
+mod output;
+mod repl;
+mod sql_executor;
 mod table_manager;
-mod ui;
 
-use app::App;
 use clap::Parser;
-use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyModifiers},
-    execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
-};
-use ratatui::{backend::CrosstermBackend, Terminal};
-use simplelog::*;
-use std::{env, error::Error, fs::File, io, path::PathBuf, time::Duration};
+use rusqlite::Connection;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::process;
+use anyhow::{Context, Result};
+
+use cli_state::CliState;
 
 #[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
+#[command(
+    name = "rsqlite3",
+    author,
+    version,
+    about = "A drop-in replacement for sqlite3 CLI with enhanced features",
+    long_about = None
+)]
 struct Args {
     /// Path to the SQLite database file
-    #[arg(default_value = "database.sqlite")]
-    path: PathBuf,
+    #[arg(value_name = "DATABASE")]
+    database: Option<PathBuf>,
+
+    /// SQL command to execute
+    #[arg(value_name = "SQL")]
+    sql: Option<String>,
+
+    /// Show column headers
+    #[arg(short = 'H', long = "header")]
+    header: bool,
+
+    /// Do not show column headers
+    #[arg(long = "noheader")]
+    noheader: bool,
+
+    /// Set output mode (list, csv, column, json, line, table, markdown)
+    #[arg(short = 'm', long = "mode", value_name = "MODE")]
+    mode: Option<String>,
+
+    /// Set column separator for list mode
+    #[arg(short = 's', long = "separator", value_name = "SEP")]
+    separator: Option<String>,
+
+    /// Set NULL value display string
+    #[arg(short = 'n', long = "nullvalue", value_name = "TEXT")]
+    nullvalue: Option<String>,
+
+    /// Open database in read-only mode
+    #[arg(short = 'r', long = "readonly")]
+    readonly: bool,
+
+    /// Execute SQL from init file before processing
+    #[arg(long = "init", value_name = "FILE")]
+    init: Option<PathBuf>,
+
+    /// Run command before reading stdin
+    #[arg(long = "cmd", value_name = "COMMAND")]
+    cmd: Option<String>,
+
+    /// Echo commands before executing
+    #[arg(short = 'e', long = "echo")]
+    echo: bool,
+
+    /// Stop after hitting an error
+    #[arg(short = 'b', long = "bail")]
+    bail: bool,
+
+    /// Enable color output
+    #[arg(long = "color")]
+    color: bool,
+
+    /// Disable color output
+    #[arg(long = "no-color")]
+    no_color: bool,
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("Error: {}", e);
+        process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
     let args = Args::parse();
 
-    // Initialize logging to file
-    if env::var("SQLITUI_LOG")
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(false)
-    {
-        let log_file = File::create("sqlitui.log")?;
-        WriteLogger::init(LevelFilter::Debug, Config::default(), log_file)?;
+    // Determine database path
+    let db_path = args.database.as_ref()
+        .map(|p| p.clone())
+        .unwrap_or_else(|| PathBuf::from("database.db"));
+
+    // Determine mode
+    let is_interactive = args.sql.is_none() && is_terminal::is_terminal(&io::stdin());
+
+    if is_interactive {
+        // Interactive REPL mode
+        run_interactive(db_path, &args)
+    } else if let Some(sql) = &args.sql {
+        // One-shot SQL mode
+        run_one_shot(db_path, &args, sql)
+    } else {
+        // Piped input mode
+        run_piped(db_path, &args)
+    }
+}
+
+fn run_interactive(db_path: PathBuf, args: &Args) -> Result<()> {
+    let mut repl = repl::Repl::new(db_path)?;
+
+    // Apply CLI options to state
+    configure_state(&mut repl, args)?;
+
+    // Run init file if specified
+    if let Some(init_file) = &args.init {
+        let content = std::fs::read_to_string(init_file)
+            .with_context(|| format!("Failed to read init file: {}", init_file.display()))?;
+
+        let conn = Connection::open(&repl.state.database_path)?;
+        for stmt in content.split(';') {
+            let trimmed = stmt.trim();
+            if !trimmed.is_empty() {
+                let sql = format!("{};", trimmed);
+                sql_executor::execute(&conn, &sql, &mut repl.state)?;
+            }
+        }
     }
 
-    log::info!("Starting sqlitui");
-
-    // setup terminal
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
-    // create app and run it
-    let mut app = App::new(args.path);
-    let res = run_app(&mut terminal, &mut app);
-
-    // restore terminal
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture
-    )?;
-    terminal.show_cursor()?;
-
-    if let Err(err) = res {
-        println!("{:?}", err);
+    // Run command if specified
+    if let Some(cmd) = &args.cmd {
+        let conn = Connection::open(&repl.state.database_path)?;
+        if cmd.starts_with('.') {
+            dot_commands::execute(&conn, cmd, &mut repl.state)?;
+        } else {
+            sql_executor::execute(&conn, cmd, &mut repl.state)?;
+        }
     }
 
-    log::info!("Shutting down sqlitui");
+    // Start REPL
+    repl.run()
+}
+
+fn run_one_shot(db_path: PathBuf, args: &Args, sql: &str) -> Result<()> {
+    let conn = Connection::open(&db_path)
+        .with_context(|| format!("Failed to open database: {}", db_path.display()))?;
+
+    let mut state = CliState::new(db_path);
+    configure_cli_state(&mut state, args)?;
+
+    // Execute the SQL
+    sql_executor::execute(&conn, sql, &mut state)?;
+
     Ok(())
 }
 
-fn run_app<B: ratatui::backend::Backend>(
-    terminal: &mut Terminal<B>,
-    app: &mut App,
-) -> io::Result<()>
-where
-    std::io::Error: From<<B as ratatui::backend::Backend>::Error>,
-{
-    while !app.should_quit {
-        terminal.draw(|f| ui::draw(f, app))?;
+fn run_piped(db_path: PathBuf, args: &Args) -> Result<()> {
+    let conn = Connection::open(&db_path)
+        .with_context(|| format!("Failed to open database: {}", db_path.display()))?;
 
-        // 1. Check for DB updates (non-blocking)
-        app.on_tick();
+    let mut state = CliState::new(db_path);
+    configure_cli_state(&mut state, args)?;
 
-        // 2. Poll for input (with timeout to allow tick updates)
-        if event::poll(Duration::from_millis(100))? {
-            if let Event::Key(key) = event::read()? {
-                // Handle Dialog Input first
-                if app.active_dialog != dialogs::Dialog::None {
-                    match key.code {
-                        KeyCode::Esc => {
-                            app.close_dialog();
-                            continue;
-                        }
-                        KeyCode::F(10) | KeyCode::Enter => {
-                            match &app.active_dialog {
-                                dialogs::Dialog::CreateTable(_) => {
-                                    app.submit_create_table();
-                                }
-                                dialogs::Dialog::DeleteTable(_) => {
-                                    app.submit_delete_table();
-                                }
-                                dialogs::Dialog::CreateIndex(_) => {
-                                    app.submit_create_index();
-                                }
-                                dialogs::Dialog::ExportData(_) => {
-                                    app.submit_export();
-                                }
-                                _ => {}
-                            }
-                            continue;
-                        }
-                        KeyCode::Tab => {
-                            app.handle_dialog_tab();
-                            continue;
-                        }
-                        KeyCode::Up => {
-                            app.handle_dialog_navigation_up();
-                            continue;
-                        }
-                        KeyCode::Down => {
-                            app.handle_dialog_navigation_down();
-                            continue;
-                        }
-                        KeyCode::Char(' ') => {
-                            app.handle_dialog_toggle();
-                            continue;
-                        }
-                        KeyCode::Char('+') => {
-                            app.add_column_to_dialog();
-                            continue;
-                        }
-                        KeyCode::Char('-') => {
-                            app.remove_column_from_dialog();
-                            continue;
-                        }
-                        KeyCode::Char(c) => {
-                            app.handle_create_table_input(c);
-                            continue;
-                        }
-                        KeyCode::Backspace => {
-                            app.handle_create_table_backspace();
-                            continue;
-                        }
-                        _ => continue,
-                    }
-                }
+    // Read from stdin
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
 
-                // Global Shortcuts - Handle Cell Editor first
-                if app.focus == app::Focus::CellEditor {
-                    match key.code {
-                        KeyCode::Enter => {
-                            app.save_cell_edit();
-                            continue;
-                        }
-                        KeyCode::Esc => {
-                            app.cancel_cell_edit();
-                            continue;
-                        }
-                        _ => {
-                            // Forward to cell editor textarea
-                            if let Some(editor) = &mut app.cell_editor {
-                                editor.input(key);
-                            }
-                            continue;
-                        }
-                    }
-                }
-
-                // F9: Execute Query
-                if key.code == KeyCode::F(9) {
-                    app.execute_custom_query();
-                    continue;
-                }
-
-                // F2: Enter cell edit mode (when in DataGrid)
-                if key.code == KeyCode::F(2) && app.focus == app::Focus::DataGrid {
-                    app.enter_cell_edit();
-                    continue;
-                }
-
-                // Ctrl+E: Enter edit mode for selected table
-                if key.code == KeyCode::Char('e') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.enter_edit_mode_for_table();
-                    continue;
-                }
-
-                // Ctrl+S: Save/Commit changes
-                if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.commit_all_changes();
-                    continue;
-                }
-
-                // Ctrl+R: Rollback changes
-                if key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.rollback_changes();
-                    continue;
-                }
-
-                // Ctrl+T: Create new table
-                if key.code == KeyCode::Char('t') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.open_create_table_dialog();
-                    continue;
-                }
-
-                // Ctrl+D: Delete table (when sidebar focused)
-                if key.code == KeyCode::Char('d')
-                    && key.modifiers.contains(KeyModifiers::CONTROL)
-                    && app.focus == app::Focus::Sidebar
-                {
-                    app.open_delete_table_dialog();
-                    continue;
-                }
-
-                // Ctrl+I: Create index
-                if key.code == KeyCode::Char('i') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.open_create_index_dialog();
-                    continue;
-                }
-
-                // Ctrl+Shift+E: Export data
-                if key.code == KeyCode::Char('E') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.open_export_dialog();
-                    continue;
-                }
-
-                // Tab Navigation
-                if key.code == KeyCode::Tab {
-                    app.toggle_focus();
-                    continue;
-                }
-                if key.code == KeyCode::BackTab {
-                    app.toggle_focus();
-                    continue;
-                }
-
-                // Exit check (Ctrl+C)
-                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                    app.should_quit = true;
-                    continue;
-                }
-
-                match app.focus {
-                    app::Focus::Editor => {
-                        match app.editor_mode {
-                            app::EditorMode::Normal => match key.code {
-                                KeyCode::Enter => {
-                                    app.execute_custom_query();
-                                }
-                                KeyCode::Char('i') => {
-                                    app.editor_mode = app::EditorMode::Edit;
-                                }
-                                KeyCode::Char('q') => {
-                                    app.should_quit = true;
-                                }
-                                KeyCode::Down => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Down)
-                                }
-                                KeyCode::Up => app.editor.move_cursor(tui_textarea::CursorMove::Up),
-                                KeyCode::Left => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Back)
-                                }
-                                KeyCode::Right => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Forward)
-                                }
-                                // Vim-like navigation
-                                KeyCode::Char('j') => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Down)
-                                }
-                                KeyCode::Char('k') => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Up)
-                                }
-                                KeyCode::Char('h') => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Back)
-                                }
-                                KeyCode::Char('l') => {
-                                    app.editor.move_cursor(tui_textarea::CursorMove::Forward)
-                                }
-                                KeyCode::Esc => {
-                                    // Optional: blur editor if needed, for now just consume it
-                                }
-                                KeyCode::Char(']') => app.next_tab(),
-                                KeyCode::Char('[') => app.prev_tab(),
-                                _ => {}
-                            },
-                            app::EditorMode::Edit => match key.code {
-                                KeyCode::Esc => {
-                                    app.reset_completion();
-                                    app.editor_mode = app::EditorMode::Normal;
-                                }
-                                KeyCode::Tab => {
-                                    app.handle_tab_completion();
-                                }
-                                _ => {
-                                    app.reset_completion();
-                                    app.editor.input(key);
-                                }
-                            },
-                        }
-                    }
-                    app::Focus::DataGrid => match key.code {
-                        KeyCode::Char('q') => app.should_quit = true,
-                        KeyCode::Down => app.on_down(),
-                        KeyCode::Up => app.on_up(),
-                        KeyCode::Left => app.on_left(),
-                        KeyCode::Right => app.on_right(),
-                        KeyCode::Char('e') | KeyCode::F(2) => app.enter_cell_edit(),
-                        KeyCode::Insert => app.insert_new_row(),
-                        KeyCode::Delete => app.delete_selected_row(),
-                        KeyCode::Esc => app.exit_edit_mode(),
-                        KeyCode::Char(']') => app.next_tab(),
-                        _ => {}
-                    },
-                    _ => match key.code {
-                        KeyCode::Char('q') => {
-                            app.should_quit = true;
-                        }
-                        KeyCode::Down => app.on_down(),
-                        KeyCode::Up => app.on_up(),
-                        KeyCode::Left => app.on_left(),
-                        KeyCode::Right => app.on_right(),
-                        KeyCode::Enter => {
-                            if app.focus == app::Focus::Sidebar {
-                                app.execute_selected_table_query();
-                                app.active_tab = app::MainTab::Data;
-                                app.focus = app::Focus::Results;
-                            } else if app.focus == app::Focus::History {
-                                app.load_history_to_editor();
-                            }
-                        }
-                        KeyCode::Char(']') => app.next_tab(),
-                        KeyCode::Char('[') => app.prev_tab(),
-                        KeyCode::Esc => {
-                            if app.editable_data.is_some() {
-                                app.exit_edit_mode();
-                            }
-                        }
-                        _ => {}
-                    },
-                }
+    // Execute each statement
+    for stmt in input.split(';') {
+        let trimmed = stmt.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with('.') {
+                dot_commands::execute(&conn, trimmed, &mut state)?;
+            } else {
+                let sql = format!("{};", trimmed);
+                sql_executor::execute(&conn, &sql, &mut state)?;
             }
         }
-    } // Close while loop
+    }
+
+    Ok(())
+}
+
+fn configure_state(repl: &mut repl::Repl, args: &Args) -> Result<()> {
+    configure_cli_state(&mut repl.state, args)
+}
+
+fn configure_cli_state(state: &mut CliState, args: &Args) -> Result<()> {
+    // Headers
+    if args.header {
+        state.set_headers(true);
+    }
+    if args.noheader {
+        state.set_headers(false);
+    }
+
+    // Output mode
+    if let Some(mode_str) = &args.mode {
+        if let Some(mode) = cli_state::OutputMode::from_str(mode_str) {
+            state.set_mode(mode);
+        } else {
+            eprintln!(
+                "Error: mode should be one of: csv column json line list markdown table"
+            );
+            process::exit(1);
+        }
+    }
+
+    // Separator
+    if let Some(sep) = &args.separator {
+        state.set_separator(sep.clone());
+    }
+
+    // Null value
+    if let Some(null) = &args.nullvalue {
+        state.set_null_value(null.clone());
+    }
+
+    // Echo
+    if args.echo {
+        state.set_echo(true);
+    }
+
+    // Bail
+    if args.bail {
+        state.set_bail(true);
+    }
+
+    // Color
+    if args.color {
+        state.color_enabled = true;
+    }
+    if args.no_color {
+        state.color_enabled = false;
+    }
+
     Ok(())
 }

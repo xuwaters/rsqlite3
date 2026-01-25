@@ -1,0 +1,309 @@
+use anyhow::Result;
+use crate::cli_state::{CliState, OutputMode};
+use crate::db::QueryResult;
+
+/// Format a query result according to the current output mode
+pub fn format_result(result: &QueryResult, state: &CliState) -> Result<String> {
+    match state.output_mode {
+        OutputMode::List => format_list(result, state),
+        OutputMode::Csv => format_csv(result, state),
+        OutputMode::Column => format_column(result, state),
+        OutputMode::Line => format_line(result, state),
+        OutputMode::Json => format_json(result, state),
+        OutputMode::Table => format_table(result, state),
+        OutputMode::Markdown => format_markdown(result, state),
+    }
+}
+
+/// Format as pipe-separated values (default)
+fn format_list(result: &QueryResult, state: &CliState) -> Result<String> {
+    let mut output = String::new();
+    let sep = &state.separator;
+    let null_val = &state.null_value;
+
+    // Headers if enabled
+    if state.show_headers {
+        output.push_str(&result.columns.join(sep));
+        output.push('\n');
+    }
+
+    // Rows
+    for row in &result.rows {
+        let formatted_row: Vec<String> = row
+            .iter()
+            .map(|cell| {
+                if cell == "NULL" {
+                    null_val.clone()
+                } else {
+                    cell.clone()
+                }
+            })
+            .collect();
+        output.push_str(&formatted_row.join(sep));
+        output.push('\n');
+    }
+
+    Ok(output.trim_end().to_string())
+}
+
+/// Format as CSV
+fn format_csv(result: &QueryResult, state: &CliState) -> Result<String> {
+    let mut output = String::new();
+    let null_val = &state.null_value;
+
+    // Helper to escape CSV values
+    let escape_csv = |s: &str| -> String {
+        if s.contains('"') || s.contains(',') || s.contains('\n') {
+            format!("\"{}\"", s.replace('"', "\"\""))
+        } else {
+            s.to_string()
+        }
+    };
+
+    // Headers if enabled
+    if state.show_headers {
+        let headers: Vec<String> = result.columns.iter().map(|h| escape_csv(h)).collect();
+        output.push_str(&headers.join(","));
+        output.push('\n');
+    }
+
+    // Rows
+    for row in &result.rows {
+        let formatted_row: Vec<String> = row
+            .iter()
+            .map(|cell| {
+                let val = if cell == "NULL" { null_val } else { cell };
+                escape_csv(val)
+            })
+            .collect();
+        output.push_str(&formatted_row.join(","));
+        output.push('\n');
+    }
+
+    Ok(output.trim_end().to_string())
+}
+
+/// Format as aligned columns
+fn format_column(result: &QueryResult, state: &CliState) -> Result<String> {
+    if result.rows.is_empty() {
+        return Ok(String::new());
+    }
+
+    let null_val = &state.null_value;
+
+    // Calculate column widths
+    let mut widths: Vec<usize> = result.columns.iter().map(|h| h.len()).collect();
+
+    for row in &result.rows {
+        for (i, cell) in row.iter().enumerate() {
+            let val = if cell == "NULL" { null_val } else { cell };
+            widths[i] = widths[i].max(val.len());
+        }
+    }
+
+    let mut output = String::new();
+
+    // Headers if enabled
+    if state.show_headers {
+        for (i, header) in result.columns.iter().enumerate() {
+            if i > 0 {
+                output.push_str("  ");
+            }
+            output.push_str(&format!("{:<width$}", header, width = widths[i]));
+        }
+        output.push('\n');
+
+        // Separator line
+        for (i, &width) in widths.iter().enumerate() {
+            if i > 0 {
+                output.push_str("  ");
+            }
+            output.push_str(&"-".repeat(width));
+        }
+        output.push('\n');
+    }
+
+    // Rows
+    for row in &result.rows {
+        for (i, cell) in row.iter().enumerate() {
+            if i > 0 {
+                output.push_str("  ");
+            }
+            let val = if cell == "NULL" { null_val } else { cell };
+            output.push_str(&format!("{:<width$}", val, width = widths[i]));
+        }
+        output.push('\n');
+    }
+
+    Ok(output.trim_end().to_string())
+}
+
+/// Format as one value per line
+fn format_line(result: &QueryResult, state: &CliState) -> Result<String> {
+    let mut output = String::new();
+    let null_val = &state.null_value;
+
+    // Find the longest column name for alignment
+    let max_col_len = result.columns.iter().map(|c| c.len()).max().unwrap_or(0);
+
+    for (row_idx, row) in result.rows.iter().enumerate() {
+        if row_idx > 0 {
+            output.push('\n');
+        }
+
+        for (col, cell) in result.columns.iter().zip(row.iter()) {
+            let val = if cell == "NULL" { null_val } else { cell };
+            output.push_str(&format!("{:>width$} = {}\n", col, val, width = max_col_len));
+        }
+    }
+
+    Ok(output.trim_end().to_string())
+}
+
+/// Format as JSON array
+fn format_json(result: &QueryResult, state: &CliState) -> Result<String> {
+    use serde_json::json;
+
+    let null_val = &state.null_value;
+
+    let rows: Vec<serde_json::Value> = result
+        .rows
+        .iter()
+        .map(|row| {
+            let mut obj = serde_json::Map::new();
+            for (col, cell) in result.columns.iter().zip(row.iter()) {
+                let val = if cell == "NULL" {
+                    if null_val.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        json!(null_val)
+                    }
+                } else {
+                    json!(cell)
+                };
+                obj.insert(col.clone(), val);
+            }
+            serde_json::Value::Object(obj)
+        })
+        .collect();
+
+    let json = serde_json::to_string_pretty(&rows)?;
+    Ok(json)
+}
+
+/// Format as table with box-drawing characters
+fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
+    if result.rows.is_empty() {
+        return Ok(String::new());
+    }
+
+    let null_val = &state.null_value;
+
+    // Calculate column widths
+    let mut widths: Vec<usize> = result.columns.iter().map(|h| h.len()).collect();
+
+    for row in &result.rows {
+        for (i, cell) in row.iter().enumerate() {
+            let val = if cell == "NULL" { null_val } else { cell };
+            widths[i] = widths[i].max(val.len());
+        }
+    }
+
+    let mut output = String::new();
+
+    // Top border
+    output.push_str("┌");
+    for (i, &width) in widths.iter().enumerate() {
+        if i > 0 {
+            output.push_str("┬");
+        }
+        output.push_str(&"─".repeat(width + 2));
+    }
+    output.push_str("┐\n");
+
+    // Headers if enabled
+    if state.show_headers {
+        output.push_str("│");
+        for (i, header) in result.columns.iter().enumerate() {
+            if i > 0 {
+                output.push_str("│");
+            }
+            output.push_str(&format!(" {:<width$} ", header, width = widths[i]));
+        }
+        output.push_str("│\n");
+
+        // Header separator
+        output.push_str("├");
+        for (i, &width) in widths.iter().enumerate() {
+            if i > 0 {
+                output.push_str("┼");
+            }
+            output.push_str(&"─".repeat(width + 2));
+        }
+        output.push_str("┤\n");
+    }
+
+    // Rows
+    for row in &result.rows {
+        output.push_str("│");
+        for (i, cell) in row.iter().enumerate() {
+            if i > 0 {
+                output.push_str("│");
+            }
+            let val = if cell == "NULL" { null_val } else { cell };
+            output.push_str(&format!(" {:<width$} ", val, width = widths[i]));
+        }
+        output.push_str("│\n");
+    }
+
+    // Bottom border
+    output.push_str("└");
+    for (i, &width) in widths.iter().enumerate() {
+        if i > 0 {
+            output.push_str("┴");
+        }
+        output.push_str(&"─".repeat(width + 2));
+    }
+    output.push_str("┘\n");
+
+    Ok(output.trim_end().to_string())
+}
+
+/// Format as Markdown table
+fn format_markdown(result: &QueryResult, state: &CliState) -> Result<String> {
+    if result.rows.is_empty() {
+        return Ok(String::new());
+    }
+
+    let null_val = &state.null_value;
+
+    let mut output = String::new();
+
+    // Headers (always shown in markdown)
+    output.push_str("| ");
+    output.push_str(&result.columns.join(" | "));
+    output.push_str(" |\n");
+
+    // Separator
+    output.push_str("|");
+    for _ in &result.columns {
+        output.push_str(" --- |");
+    }
+    output.push('\n');
+
+    // Rows
+    for row in &result.rows {
+        output.push_str("| ");
+        let formatted_row: Vec<String> = row
+            .iter()
+            .map(|cell| {
+                let val = if cell == "NULL" { null_val } else { cell };
+                val.replace('|', "\\|")
+            })
+            .collect();
+        output.push_str(&formatted_row.join(" | "));
+        output.push_str(" |\n");
+    }
+
+    Ok(output.trim_end().to_string())
+}

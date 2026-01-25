@@ -1,32 +1,46 @@
 [package]
-name = "sqlitui"
+name = "rsqlite3"
 version = "0.1.0"
 edition = "2021"
+description = "A drop-in replacement for sqlite3 CLI with enhanced features"
+authors = ["Your Name"]
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "rsqlite3"
+path = "src/main.rs"
 
 [dependencies]
-ratatui = "0.30"
-crossterm = "0.28"
-rusqlite = "0.38"
+# SQLite
+rusqlite = { version = "0.38", features = ["bundled"] }
 
+# CLI
 clap = { version = "4.5", features = ["derive"] }
-tui-textarea = { path = "crates/tui-textarea" }
 
-# Phase 3: Import/Export
+# REPL
+rustyline = "14.0"
+
+# Terminal
+terminal_size = "0.3"
+is-terminal = "0.4"
+
+# Syntax highlighting
+syntect = "5.1"
+nu-ansi-term = "0.50"
+
+# Import/Export
 csv = "1.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-
-# Phase 5: Session management and utilities
-dirs = "5.0"
-chrono = "0.4"
 
 # Error handling
 anyhow = "1.0"
 thiserror = "1.0"
 
-# Filtering and validation
+# Utilities
 regex = "1.10"
+chrono = "0.4"
 
-# Logging
+# Logging (optional, for development)
 log = "0.4"
 simplelog = "0.12"
