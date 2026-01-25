@@ -1,6 +1,9 @@
 mod app;
 mod db;
 mod ui;
+mod table_manager;
+mod dialogs;
+mod import_export;
 
 use app::App;
 use clap::Parser;
@@ -63,9 +66,139 @@ fn run_app<B: ratatui::backend::Backend>(
         // 2. Poll for input (with timeout to allow tick updates)
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
-                // Global Shortcuts
+                // Handle Dialog Input first
+                if app.active_dialog != dialogs::Dialog::None {
+                    match key.code {
+                        KeyCode::Esc => {
+                            app.close_dialog();
+                            continue;
+                        }
+                        KeyCode::F(10) | KeyCode::Enter => {
+                            match &app.active_dialog {
+                                dialogs::Dialog::CreateTable(_) => {
+                                    app.submit_create_table();
+                                }
+                                dialogs::Dialog::DeleteTable(_) => {
+                                    app.submit_delete_table();
+                                }
+                                dialogs::Dialog::CreateIndex(_) => {
+                                    app.submit_create_index();
+                                }
+                                dialogs::Dialog::ExportData(_) => {
+                                    app.submit_export();
+                                }
+                                _ => {}
+                            }
+                            continue;
+                        }
+                        KeyCode::Tab => {
+                            app.handle_dialog_tab();
+                            continue;
+                        }
+                        KeyCode::Up => {
+                            app.handle_dialog_navigation_up();
+                            continue;
+                        }
+                        KeyCode::Down => {
+                            app.handle_dialog_navigation_down();
+                            continue;
+                        }
+                        KeyCode::Char(' ') => {
+                            app.handle_dialog_toggle();
+                            continue;
+                        }
+                        KeyCode::Char('+') => {
+                            app.add_column_to_dialog();
+                            continue;
+                        }
+                        KeyCode::Char('-') => {
+                            app.remove_column_from_dialog();
+                            continue;
+                        }
+                        KeyCode::Char(c) => {
+                            app.handle_create_table_input(c);
+                            continue;
+                        }
+                        KeyCode::Backspace => {
+                            app.handle_create_table_backspace();
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+
+                // Global Shortcuts - Handle Cell Editor first
+                if app.focus == app::Focus::CellEditor {
+                    match key.code {
+                        KeyCode::Enter => {
+                            app.save_cell_edit();
+                            continue;
+                        }
+                        KeyCode::Esc => {
+                            app.cancel_cell_edit();
+                            continue;
+                        }
+                        _ => {
+                            // Forward to cell editor textarea
+                            if let Some(editor) = &mut app.cell_editor {
+                                editor.input(key);
+                            }
+                            continue;
+                        }
+                    }
+                }
+
+                // F9: Execute Query
                 if key.code == KeyCode::F(9) {
                     app.execute_custom_query();
+                    continue;
+                }
+
+                // F2: Enter cell edit mode (when in DataGrid)
+                if key.code == KeyCode::F(2) && app.focus == app::Focus::DataGrid {
+                    app.enter_cell_edit();
+                    continue;
+                }
+
+                // Ctrl+E: Enter edit mode for selected table
+                if key.code == KeyCode::Char('e') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.enter_edit_mode_for_table();
+                    continue;
+                }
+
+                // Ctrl+S: Save/Commit changes
+                if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.commit_all_changes();
+                    continue;
+                }
+
+                // Ctrl+R: Rollback changes
+                if key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.rollback_changes();
+                    continue;
+                }
+
+                // Ctrl+T: Create new table
+                if key.code == KeyCode::Char('t') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.open_create_table_dialog();
+                    continue;
+                }
+
+                // Ctrl+D: Delete table (when sidebar focused)
+                if key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL) && app.focus == app::Focus::Sidebar {
+                    app.open_delete_table_dialog();
+                    continue;
+                }
+
+                // Ctrl+I: Create index
+                if key.code == KeyCode::Char('i') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.open_create_index_dialog();
+                    continue;
+                }
+
+                // Ctrl+Shift+E: Export data
+                if key.code == KeyCode::Char('E') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    app.open_export_dialog();
                     continue;
                 }
 
@@ -100,6 +233,19 @@ fn run_app<B: ratatui::backend::Backend>(
                             app.editor.input(key);
                         }
                     }
+                    app::Focus::DataGrid => match key.code {
+                        KeyCode::Char('q') => app.should_quit = true,
+                        KeyCode::Down => app.on_down(),
+                        KeyCode::Up => app.on_up(),
+                        KeyCode::Left => app.on_left(),
+                        KeyCode::Right => app.on_right(),
+                        KeyCode::Char('e') | KeyCode::F(2) => app.enter_cell_edit(),
+                        KeyCode::Insert => app.insert_new_row(),
+                        KeyCode::Delete => app.delete_selected_row(),
+                        KeyCode::Esc => app.exit_edit_mode(),
+                        KeyCode::Char(']') => app.next_tab(),
+                        _ => {}
+                    },
                     _ => match key.code {
                         KeyCode::Char('q') => {
                             app.should_quit = true;
@@ -118,6 +264,11 @@ fn run_app<B: ratatui::backend::Backend>(
                             }
                         }
                         KeyCode::Char(']') => app.next_tab(),
+                        KeyCode::Esc => {
+                            if app.edit_mode != app::EditMode::Browse {
+                                app.exit_edit_mode();
+                            }
+                        }
                         _ => {}
                     },
                 }

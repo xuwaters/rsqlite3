@@ -2,12 +2,99 @@ use rusqlite::{types::ValueRef, Connection, Result};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::thread;
+use std::collections::HashMap;
+use crate::table_manager::{TableBuilder, IndexDefinition};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SqliteType {
+    Integer,
+    Text,
+    Real,
+    Blob,
+    Null,
+}
+
+#[derive(Debug, Clone)]
+pub struct CellValue {
+    pub value: String,
+    pub data_type: SqliteType,
+    pub is_null: bool,
+    pub is_modified: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ColumnMeta {
+    pub name: String,
+    pub data_type: SqliteType,
+    pub is_pk: bool,
+    pub is_nullable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RowState {
+    Unchanged,
+    Modified,
+    Inserted,
+    Deleted,
+}
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub cells: Vec<CellValue>,
+    pub row_state: RowState,
+    pub original_pk_values: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EditableQueryResult {
+    pub table_name: Option<String>,
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Row>,
+    pub primary_key_columns: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RowChange {
+    pub row_state: RowState,
+    pub pk_values: Vec<String>,
+    pub values: HashMap<String, String>,
+}
 
 #[derive(Debug)]
 pub enum DbRequest {
     GetTables,
     GetSchema(String),
     ExecuteQuery(String),
+    GetEditableData(String),  // table_name
+    UpdateRow {
+        table: String,
+        pk_columns: Vec<String>,
+        pk_values: Vec<String>,
+        updates: HashMap<String, String>,
+    },
+    InsertRow {
+        table: String,
+        values: HashMap<String, String>,
+    },
+    DeleteRow {
+        table: String,
+        pk_columns: Vec<String>,
+        pk_values: Vec<String>,
+    },
+    CommitChanges {
+        table: String,
+        changes: Vec<RowChange>,
+    },
+    BeginTransaction,
+    CommitTransaction,
+    RollbackTransaction,
+    CreateTable(TableBuilder),
+    DropTable(String),
+    CreateIndex { table: String, index: IndexDefinition },
+    DropIndex(String),
+    ExportCsv { sql: String, path: String },
+    ExportJson { sql: String, path: String },
+    ExportSqlDump { tables: Option<Vec<String>>, path: String, include_data: bool },
 }
 
 #[derive(Debug)]
@@ -17,6 +104,11 @@ pub enum DbResponse {
     SchemaResult(SchemaInfo),
     Error(String),
     RowsAffected(usize),
+    EditableData(EditableQueryResult),
+    OperationSuccess(String),
+    TransactionBegun,
+    TransactionCommitted,
+    TransactionRolledBack,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +199,176 @@ impl Db {
                                 match res {
                                     Ok(response) => {
                                         let _ = tx_response.send(response);
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::GetEditableData(table) => {
+                                let res = get_editable_data(&conn, &table);
+                                match res {
+                                    Ok(data) => {
+                                        let _ = tx_response.send(DbResponse::EditableData(data));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::UpdateRow { table, pk_columns, pk_values, updates } => {
+                                let res = update_row(&conn, &table, &pk_columns, &pk_values, &updates);
+                                match res {
+                                    Ok(msg) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(msg));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::InsertRow { table, values } => {
+                                let res = insert_row(&conn, &table, &values);
+                                match res {
+                                    Ok(msg) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(msg));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::DeleteRow { table, pk_columns, pk_values } => {
+                                let res = delete_row(&conn, &table, &pk_columns, &pk_values);
+                                match res {
+                                    Ok(msg) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(msg));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::CommitChanges { table, changes } => {
+                                let res = commit_changes(&conn, &table, &changes);
+                                match res {
+                                    Ok(n) => {
+                                        let _ = tx_response.send(DbResponse::RowsAffected(n));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::BeginTransaction => {
+                                match conn.execute("BEGIN TRANSACTION", []) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::TransactionBegun);
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::CommitTransaction => {
+                                match conn.execute("COMMIT", []) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::TransactionCommitted);
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::RollbackTransaction => {
+                                match conn.execute("ROLLBACK", []) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::TransactionRolledBack);
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::CreateTable(builder) => {
+                                match crate::table_manager::create_table(&conn, &builder) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Created table '{}'", builder.name)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::DropTable(table_name) => {
+                                match crate::table_manager::drop_table(&conn, &table_name) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Dropped table '{}'", table_name)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::CreateIndex { table, index } => {
+                                match crate::table_manager::create_index(&conn, &table, &index) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Created index '{}'", index.name)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::DropIndex(index_name) => {
+                                match crate::table_manager::drop_index(&conn, &index_name) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Dropped index '{}'", index_name)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::ExportCsv { sql, path } => {
+                                match crate::import_export::export_to_csv(&conn, &sql, std::path::Path::new(&path)) {
+                                    Ok(count) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Exported {} rows to {}", count, path)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::ExportJson { sql, path } => {
+                                match crate::import_export::export_to_json(&conn, &sql, std::path::Path::new(&path)) {
+                                    Ok(count) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Exported {} rows to {}", count, path)
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx_response.send(DbResponse::Error(e.to_string()));
+                                    }
+                                }
+                            }
+                            DbRequest::ExportSqlDump { tables, path, include_data } => {
+                                let tables_ref = tables.as_ref().map(|t| t.as_slice());
+                                match crate::import_export::export_sql_dump(&conn, tables_ref, std::path::Path::new(&path), include_data) {
+                                    Ok(_) => {
+                                        let _ = tx_response.send(DbResponse::OperationSuccess(
+                                            format!("Exported SQL dump to {}", path)
+                                        ));
                                     }
                                     Err(e) => {
                                         let _ = tx_response.send(DbResponse::Error(e.to_string()));
@@ -258,6 +520,241 @@ fn get_schema(conn: &Connection, table: &str) -> Result<SchemaInfo> {
         foreign_keys,
         create_sql,
     })
+}
+
+fn infer_sqlite_type(value_ref: ValueRef) -> SqliteType {
+    match value_ref {
+        ValueRef::Null => SqliteType::Null,
+        ValueRef::Integer(_) => SqliteType::Integer,
+        ValueRef::Real(_) => SqliteType::Real,
+        ValueRef::Text(_) => SqliteType::Text,
+        ValueRef::Blob(_) => SqliteType::Blob,
+    }
+}
+
+fn get_editable_data(conn: &Connection, table: &str) -> Result<EditableQueryResult> {
+    // Get table schema to identify primary keys
+    let schema = get_schema(conn, table)?;
+    let pk_columns: Vec<usize> = schema
+        .columns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, col)| if col.pk { Some(i) } else { None })
+        .collect();
+
+    let _pk_names: Vec<String> = schema
+        .columns
+        .iter()
+        .filter(|col| col.pk)
+        .map(|col| col.name.clone())
+        .collect();
+
+    // Build column metadata
+    let column_meta: Vec<ColumnMeta> = schema
+        .columns
+        .iter()
+        .map(|col| {
+            let data_type = match col.type_.to_uppercase().as_str() {
+                t if t.contains("INT") => SqliteType::Integer,
+                t if t.contains("TEXT") || t.contains("CHAR") || t.contains("CLOB") => SqliteType::Text,
+                t if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") => SqliteType::Real,
+                t if t.contains("BLOB") => SqliteType::Blob,
+                _ => SqliteType::Text, // Default to text
+            };
+            ColumnMeta {
+                name: col.name.clone(),
+                data_type,
+                is_pk: col.pk,
+                is_nullable: !col.notnull,
+            }
+        })
+        .collect();
+
+    // Fetch all rows from table
+    let sql = format!("SELECT * FROM {}", table);
+    let mut stmt = conn.prepare(&sql)?;
+    let col_count = stmt.column_count();
+
+    let mut rows_iter = stmt.query([])?;
+    let mut result_rows = Vec::new();
+
+    while let Some(row) = rows_iter.next()? {
+        let mut cells = Vec::with_capacity(col_count);
+        let mut pk_values = Vec::new();
+
+        for idx in 0..col_count {
+            let val_ref = row.get_ref(idx)?;
+            let is_null = matches!(val_ref, ValueRef::Null);
+            let data_type = infer_sqlite_type(val_ref);
+
+            let val_str = match val_ref {
+                ValueRef::Null => "NULL".to_string(),
+                ValueRef::Integer(i) => i.to_string(),
+                ValueRef::Real(f) => f.to_string(),
+                ValueRef::Text(t) => String::from_utf8_lossy(t).to_string(),
+                ValueRef::Blob(_) => "<BLOB>".to_string(),
+            };
+
+            // Store PK values for WHERE clause
+            if pk_columns.contains(&idx) {
+                pk_values.push(val_str.clone());
+            }
+
+            cells.push(CellValue {
+                value: val_str,
+                data_type,
+                is_null,
+                is_modified: false,
+            });
+        }
+
+        result_rows.push(Row {
+            cells,
+            row_state: RowState::Unchanged,
+            original_pk_values: pk_values,
+        });
+    }
+
+    Ok(EditableQueryResult {
+        table_name: Some(table.to_string()),
+        columns: column_meta,
+        rows: result_rows,
+        primary_key_columns: pk_columns,
+    })
+}
+
+fn update_row(
+    conn: &Connection,
+    table: &str,
+    pk_columns: &[String],
+    pk_values: &[String],
+    updates: &HashMap<String, String>,
+) -> Result<String> {
+    if pk_columns.is_empty() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    let set_clause: Vec<String> = updates
+        .iter()
+        .map(|(col, val)| {
+            if val == "NULL" {
+                format!("{} = NULL", col)
+            } else {
+                format!("{} = ?", col)
+            }
+        })
+        .collect();
+
+    let where_clause: Vec<String> = pk_columns
+        .iter()
+        .map(|col| format!("{} = ?", col))
+        .collect();
+
+    let sql = format!(
+        "UPDATE {} SET {} WHERE {}",
+        table,
+        set_clause.join(", "),
+        where_clause.join(" AND ")
+    );
+
+    // Build params: first SET values, then WHERE values
+    let mut params: Vec<&str> = Vec::new();
+    for (_, val) in updates.iter() {
+        if val != "NULL" {
+            params.push(val.as_str());
+        }
+    }
+    for pk_val in pk_values.iter() {
+        params.push(pk_val.as_str());
+    }
+
+    conn.execute(&sql, rusqlite::params_from_iter(params))?;
+    Ok(format!("Updated 1 row in {}", table))
+}
+
+fn insert_row(conn: &Connection, table: &str, values: &HashMap<String, String>) -> Result<String> {
+    let columns: Vec<&String> = values.keys().collect();
+    let placeholders: Vec<&str> = values
+        .values()
+        .map(|v| if v == "NULL" { "NULL" } else { "?" })
+        .collect();
+
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        table,
+        columns.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
+        placeholders.join(", ")
+    );
+
+    let params: Vec<&str> = values
+        .values()
+        .filter(|v| *v != "NULL")
+        .map(|s| s.as_str())
+        .collect();
+
+    conn.execute(&sql, rusqlite::params_from_iter(params))?;
+    Ok(format!("Inserted 1 row into {}", table))
+}
+
+fn delete_row(
+    conn: &Connection,
+    table: &str,
+    pk_columns: &[String],
+    pk_values: &[String],
+) -> Result<String> {
+    if pk_columns.is_empty() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    let where_clause: Vec<String> = pk_columns
+        .iter()
+        .map(|col| format!("{} = ?", col))
+        .collect();
+
+    let sql = format!(
+        "DELETE FROM {} WHERE {}",
+        table,
+        where_clause.join(" AND ")
+    );
+
+    let params: Vec<&str> = pk_values.iter().map(|s| s.as_str()).collect();
+    conn.execute(&sql, rusqlite::params_from_iter(params))?;
+    Ok(format!("Deleted 1 row from {}", table))
+}
+
+fn commit_changes(conn: &Connection, table: &str, changes: &[RowChange]) -> Result<usize> {
+    let schema = get_schema(conn, table)?;
+    let pk_columns: Vec<String> = schema
+        .columns
+        .iter()
+        .filter(|col| col.pk)
+        .map(|col| col.name.clone())
+        .collect();
+
+    conn.execute("BEGIN TRANSACTION", [])?;
+
+    let mut affected = 0;
+
+    for change in changes {
+        match change.row_state {
+            RowState::Modified => {
+                update_row(conn, table, &pk_columns, &change.pk_values, &change.values)?;
+                affected += 1;
+            }
+            RowState::Inserted => {
+                insert_row(conn, table, &change.values)?;
+                affected += 1;
+            }
+            RowState::Deleted => {
+                delete_row(conn, table, &pk_columns, &change.pk_values)?;
+                affected += 1;
+            }
+            RowState::Unchanged => {}
+        }
+    }
+
+    conn.execute("COMMIT", [])?;
+    Ok(affected)
 }
 
 #[cfg(test)]
