@@ -23,6 +23,15 @@ rsqlite3 includes intelligent context-aware tab completion that helps you write 
 - All dot commands (`.help`, `.tables`, `.schema`, etc.) are auto-completable
 - Just type `.` and press `Tab`
 
+**Dot Command Arguments** (Smart Context-Aware)
+- `.schema <Tab>` - Suggests table names from your database
+- `.dump <Tab>` - Suggests table names for selective dumping
+- `.mode <Tab>` - Suggests output modes (list, csv, column, json, line, table, markdown)
+- `.headers <Tab>` - Suggests "on" or "off"
+- `.timer <Tab>` - Suggests "on" or "off"
+- `.echo <Tab>` - Suggests "on" or "off"
+- `.import FILE <Tab>` - Suggests table names for the import target
+
 ### Usage Examples
 
 ```sql
@@ -40,6 +49,16 @@ name    number
 -- Dot commands
 .<Tab>
 .help    .quit    .tables    .schema    .mode
+
+-- Dot command arguments (NEW!)
+.schema <Tab>
+users    products    orders
+
+.mode <Tab>
+list    csv    column    json    line    table    markdown
+
+.headers <Tab>
+on    off
 ```
 
 ### How It Works

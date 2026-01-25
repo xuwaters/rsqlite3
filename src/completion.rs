@@ -74,6 +74,16 @@ impl SqlCompleter {
         ]
     }
 
+    /// Get output mode names
+    fn get_output_modes() -> Vec<&'static str> {
+        vec!["list", "csv", "column", "json", "line", "table", "markdown"]
+    }
+
+    /// Get on/off options
+    fn get_on_off() -> Vec<&'static str> {
+        vec!["on", "off"]
+    }
+
     /// Detect context and provide appropriate completions
     fn get_context_completions(&self, line: &str, pos: usize) -> Vec<String> {
         let before_cursor = &line[..pos];
@@ -85,8 +95,67 @@ impl SqlCompleter {
 
         let _last_word = words.last().unwrap_or(&"");
 
-        // If line starts with dot, suggest dot commands
+        // If line starts with dot, handle dot command completions
         if before_cursor.trim_start().starts_with('.') {
+            // Check if we have a complete dot command (with or without arguments)
+            if words.len() >= 1 {
+                let dot_cmd = words[0].to_lowercase();
+
+                // Check if there's a space after the dot command (indicating we want to complete an argument)
+                // or if we already have started typing an argument (words.len() >= 2)
+                let has_space_after_cmd = before_cursor.ends_with(' ') || words.len() >= 2;
+
+                if has_space_after_cmd {
+                    // .schema [TABLE] - suggest table names
+                    if dot_cmd == ".schema" {
+                        return self.cached_tables.iter().cloned().collect();
+                    }
+
+                    // .dump [TABLE] - suggest table names
+                    if dot_cmd == ".dump" {
+                        return self.cached_tables.iter().cloned().collect();
+                    }
+
+                    // .mode [MODE] - suggest output modes
+                    if dot_cmd == ".mode" {
+                        return Self::get_output_modes()
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+
+                    // .headers on|off - suggest on/off
+                    if dot_cmd == ".headers" {
+                        return Self::get_on_off()
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+
+                    // .timer on|off - suggest on/off
+                    if dot_cmd == ".timer" {
+                        return Self::get_on_off()
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+
+                    // .echo on|off - suggest on/off
+                    if dot_cmd == ".echo" {
+                        return Self::get_on_off()
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+
+                    // .import FILE TABLE - suggest table names on second argument
+                    if dot_cmd == ".import" && words.len() >= 3 {
+                        return self.cached_tables.iter().cloned().collect();
+                    }
+                }
+            }
+
+            // Otherwise, suggest dot commands themselves
             return Self::get_dot_commands()
                 .iter()
                 .map(|s| s.to_string())

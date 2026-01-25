@@ -181,6 +181,10 @@ rsqlite3 data.db ".dump" > backup.sql
 ### Smart Tab Completion
 - **Context-aware completion** - SQL keywords, table names, and column names
 - **Dot command completion** - All dot commands are auto-completable
+- **Smart dot command arguments** - Intelligent suggestions for command parameters
+  - `.schema <Tab>` → suggests table names
+  - `.mode <Tab>` → suggests output modes
+  - `.headers <Tab>` → suggests on/off
 - **Automatic cache refresh** - Database schema is cached and auto-updated
 - **Multi-context support** - Different suggestions based on SQL context
 
@@ -188,6 +192,8 @@ rsqlite3 data.db ".dump" > backup.sql
 SELECT * FROM <Tab>     -- Shows all tables
 SELECT n<Tab>           -- Completes column names
 .<Tab>                  -- Shows all dot commands
+.schema <Tab>           -- Shows table names
+.mode <Tab>             -- Shows output modes (csv, json, table, etc.)
 ```
 
 ### Enhanced Table UI
