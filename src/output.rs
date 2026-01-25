@@ -1,6 +1,6 @@
-use anyhow::Result;
 use crate::cli_state::{CliState, OutputMode};
 use crate::db::QueryResult;
+use anyhow::Result;
 
 /// Format a query result according to the current output mode
 pub fn format_result(result: &QueryResult, state: &CliState) -> Result<String> {
@@ -297,9 +297,20 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
 
     // Add row count footer
     if use_color {
-        output.push_str(&format!("\n{}", colorize_footer(&format!("({} row{})", result.rows.len(), if result.rows.len() == 1 { "" } else { "s" }))));
+        output.push_str(&format!(
+            "\n{}",
+            colorize_footer(&format!(
+                "({} row{})",
+                result.rows.len(),
+                if result.rows.len() == 1 { "" } else { "s" }
+            ))
+        ));
     } else {
-        output.push_str(&format!("\n({} row{})", result.rows.len(), if result.rows.len() == 1 { "" } else { "s" }));
+        output.push_str(&format!(
+            "\n({} row{})",
+            result.rows.len(),
+            if result.rows.len() == 1 { "" } else { "s" }
+        ));
     }
 
     Ok(output)
@@ -386,3 +397,6 @@ fn format_markdown(result: &QueryResult, state: &CliState) -> Result<String> {
 
     Ok(output.trim_end().to_string())
 }
+
+#[cfg(test)]
+mod tests;

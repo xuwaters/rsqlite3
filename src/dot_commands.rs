@@ -358,3 +358,25 @@ fn cmd_echo(state: &mut CliState, value: Option<&str>) -> Result<()> {
 
     Ok(())
 }
+
+/// Parse a boolean string value (on/off, 1/0, yes/no, true/false)
+/// Returns Some(true/false) for valid values, None for invalid
+pub fn parse_bool_arg(value: &str) -> Option<bool> {
+    match value.to_lowercase().as_str() {
+        "on" | "1" | "yes" | "true" => Some(true),
+        "off" | "0" | "no" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Parse a dot command into its name and arguments
+pub fn parse_command(input: &str) -> Option<(&str, Vec<&str>)> {
+    let parts: Vec<&str> = input.split_whitespace().collect();
+    if parts.is_empty() || !parts[0].starts_with('.') {
+        return None;
+    }
+    Some((parts[0], parts[1..].to_vec()))
+}
+
+#[cfg(test)]
+mod tests;

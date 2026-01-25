@@ -1,9 +1,9 @@
+use csv::Writer as CsvWriter;
 use rusqlite::{Connection, Result};
+use serde_json::json;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use csv::Writer as CsvWriter;
-use serde_json::json;
 
 #[derive(Debug, Clone)]
 pub enum ExportFormat {
@@ -19,11 +19,7 @@ pub struct ExportOptions {
 }
 
 /// Export query results to CSV format
-pub fn export_to_csv(
-    conn: &Connection,
-    sql: &str,
-    path: &Path,
-) -> Result<usize> {
+pub fn export_to_csv(conn: &Connection, sql: &str, path: &Path) -> Result<usize> {
     let mut stmt = conn.prepare(sql)?;
     let column_names: Vec<String> = stmt
         .column_names()
@@ -72,11 +68,7 @@ pub fn export_to_csv(
 }
 
 /// Export query results to JSON format
-pub fn export_to_json(
-    conn: &Connection,
-    sql: &str,
-    path: &Path,
-) -> Result<usize> {
+pub fn export_to_json(conn: &Connection, sql: &str, path: &Path) -> Result<usize> {
     let mut stmt = conn.prepare(sql)?;
     let column_names: Vec<String> = stmt
         .column_names()
@@ -114,11 +106,15 @@ pub fn export_to_json(
     }
 
     let json_output = json!(json_rows);
-    let mut file = File::create(path)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let mut file =
+        File::create(path).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 
-    file.write_all(serde_json::to_string_pretty(&json_output).unwrap().as_bytes())
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    file.write_all(
+        serde_json::to_string_pretty(&json_output)
+            .unwrap()
+            .as_bytes(),
+    )
+    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 
     Ok(json_rows.len())
 }
@@ -130,8 +126,8 @@ pub fn export_sql_dump(
     path: &Path,
     include_data: bool,
 ) -> Result<()> {
-    let mut file = File::create(path)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let mut file =
+        File::create(path).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 
     // Header
     writeln!(file, "-- SQLite Database Dump")
@@ -160,8 +156,8 @@ pub fn export_sql_dump(
     // Export each table
     for table_name in table_list {
         // Get CREATE statement
-        let mut stmt = conn
-            .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1")?;
+        let mut stmt =
+            conn.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1")?;
         let create_sql: String = stmt.query_row([&table_name], |row| row.get(0))?;
 
         writeln!(file, "-- Table: {}", table_name)
@@ -212,8 +208,7 @@ pub fn export_sql_dump(
             }
         }
 
-        writeln!(file)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        writeln!(file).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     }
 
     // Export indexes
@@ -236,21 +231,13 @@ pub fn export_sql_dump(
 }
 
 /// Export table to CSV
-pub fn export_table_to_csv(
-    conn: &Connection,
-    table: &str,
-    path: &Path,
-) -> Result<usize> {
+pub fn export_table_to_csv(conn: &Connection, table: &str, path: &Path) -> Result<usize> {
     let sql = format!("SELECT * FROM {}", table);
     export_to_csv(conn, &sql, path)
 }
 
 /// Export table to JSON
-pub fn export_table_to_json(
-    conn: &Connection,
-    table: &str,
-    path: &Path,
-) -> Result<usize> {
+pub fn export_table_to_json(conn: &Connection, table: &str, path: &Path) -> Result<usize> {
     let sql = format!("SELECT * FROM {}", table);
     export_to_json(conn, &sql, path)
 }
@@ -284,8 +271,8 @@ pub fn generate_sql_dump(
     // Export each table
     for table_name in table_list {
         // Get CREATE statement
-        let mut stmt = conn
-            .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1")?;
+        let mut stmt =
+            conn.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1")?;
         let create_sql: String = stmt.query_row([&table_name], |row| row.get(0))?;
 
         output.push_str(&format!("{};", create_sql));
@@ -350,15 +337,14 @@ pub fn generate_sql_dump(
 pub fn import_csv(conn: &Connection, file_path: &str, table: &str) -> Result<()> {
     use csv::ReaderBuilder;
 
-    let file = File::open(file_path)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let file =
+        File::open(file_path).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
 
-    let mut reader = ReaderBuilder::new()
-        .has_headers(true)
-        .from_reader(file);
+    let mut reader = ReaderBuilder::new().has_headers(true).from_reader(file);
 
     // Get headers
-    let headers = reader.headers()
+    let headers = reader
+        .headers()
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     let column_names: Vec<String> = headers.iter().map(|s| s.to_string()).collect();
 
@@ -390,52 +376,4 @@ pub fn import_csv(conn: &Connection, file_path: &str, table: &str) -> Result<()>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rusqlite::Connection;
-    use std::fs;
-
-    #[test]
-    fn test_csv_export() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute(
-            "CREATE TABLE test (id INTEGER, name TEXT)",
-            [],
-        )
-        .unwrap();
-        conn.execute("INSERT INTO test VALUES (1, 'Alice')", [])
-            .unwrap();
-        conn.execute("INSERT INTO test VALUES (2, 'Bob')", [])
-            .unwrap();
-
-        let path = Path::new("/tmp/test_export.csv");
-        let count = export_table_to_csv(&conn, "test", path).unwrap();
-
-        assert_eq!(count, 2);
-        assert!(path.exists());
-
-        // Cleanup
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn test_json_export() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute(
-            "CREATE TABLE test (id INTEGER, name TEXT)",
-            [],
-        )
-        .unwrap();
-        conn.execute("INSERT INTO test VALUES (1, 'Alice')", [])
-            .unwrap();
-
-        let path = Path::new("/tmp/test_export.json");
-        let count = export_table_to_json(&conn, "test", path).unwrap();
-
-        assert_eq!(count, 1);
-        assert!(path.exists());
-
-        // Cleanup
-        let _ = fs::remove_file(path);
-    }
-}
+mod tests;

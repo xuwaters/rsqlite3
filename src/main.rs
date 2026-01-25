@@ -96,12 +96,11 @@ fn run() -> Result<()> {
     // Determine database path
     let db_path = args
         .database
-        .as_ref()
-        .map(|p| p.clone())
+        .clone()
         .unwrap_or_else(|| PathBuf::from("database.db"));
 
     // Determine mode
-    let is_interactive = args.sql.is_none() && is_terminal::is_terminal(&io::stdin());
+    let is_interactive = args.sql.is_none() && is_terminal::is_terminal(io::stdin());
 
     if is_interactive {
         // Interactive REPL mode

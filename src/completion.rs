@@ -3,8 +3,8 @@ use rustyline::completion::{Completer, Pair};
 use rustyline::highlight::Highlighter;
 use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
-use rustyline::{Context, Helper};
 use rustyline::Result as RustylineResult;
+use rustyline::{Context, Helper};
 use std::borrow::Cow;
 
 use crate::sql_highlight::SqlHighlighter;
@@ -44,6 +44,21 @@ impl SqlCompleter {
         }
     }
 
+    /// Create a completer with pre-populated caches (useful for testing)
+    #[cfg(test)]
+    pub fn with_cache(
+        db_path: String,
+        tables: Vec<String>,
+        columns: Vec<(String, String)>,
+    ) -> Self {
+        Self {
+            db_path,
+            cached_tables: tables,
+            cached_columns: columns,
+            highlighter: SqlHighlighter::new(),
+        }
+    }
+
     /// Refresh table and column cache from database
     pub fn refresh_cache(&mut self) -> rusqlite::Result<()> {
         if let Ok(conn) = Connection::open(&self.db_path) {
@@ -66,27 +81,120 @@ impl SqlCompleter {
     /// Get SQL keywords
     fn get_sql_keywords() -> Vec<&'static str> {
         vec![
-            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET",
-            "DELETE", "CREATE", "TABLE", "DROP", "ALTER", "INDEX", "ON", "PRIMARY",
-            "KEY", "FOREIGN", "REFERENCES", "UNIQUE", "NOT", "NULL", "DEFAULT",
-            "CHECK", "AS", "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "CROSS",
-            "GROUP", "BY", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "ALL",
-            "DISTINCT", "AND", "OR", "IN", "BETWEEN", "LIKE", "GLOB", "CASE",
-            "WHEN", "THEN", "ELSE", "END", "EXISTS", "COUNT", "SUM", "AVG",
-            "MIN", "MAX", "CAST", "COALESCE", "NULLIF", "IFNULL", "LENGTH",
-            "SUBSTR", "UPPER", "LOWER", "TRIM", "REPLACE", "ROUND", "ABS",
-            "DATETIME", "DATE", "TIME", "STRFTIME", "PRAGMA", "BEGIN", "COMMIT",
-            "ROLLBACK", "TRANSACTION", "SAVEPOINT", "RELEASE", "ATTACH", "DETACH",
-            "DATABASE", "TEMPORARY", "TEMP", "VIEW", "TRIGGER", "IF", "AUTOINCREMENT",
+            "SELECT",
+            "FROM",
+            "WHERE",
+            "INSERT",
+            "INTO",
+            "VALUES",
+            "UPDATE",
+            "SET",
+            "DELETE",
+            "CREATE",
+            "TABLE",
+            "DROP",
+            "ALTER",
+            "INDEX",
+            "ON",
+            "PRIMARY",
+            "KEY",
+            "FOREIGN",
+            "REFERENCES",
+            "UNIQUE",
+            "NOT",
+            "NULL",
+            "DEFAULT",
+            "CHECK",
+            "AS",
+            "JOIN",
+            "INNER",
+            "LEFT",
+            "RIGHT",
+            "OUTER",
+            "CROSS",
+            "GROUP",
+            "BY",
+            "HAVING",
+            "ORDER",
+            "LIMIT",
+            "OFFSET",
+            "UNION",
+            "ALL",
+            "DISTINCT",
+            "AND",
+            "OR",
+            "IN",
+            "BETWEEN",
+            "LIKE",
+            "GLOB",
+            "CASE",
+            "WHEN",
+            "THEN",
+            "ELSE",
+            "END",
+            "EXISTS",
+            "COUNT",
+            "SUM",
+            "AVG",
+            "MIN",
+            "MAX",
+            "CAST",
+            "COALESCE",
+            "NULLIF",
+            "IFNULL",
+            "LENGTH",
+            "SUBSTR",
+            "UPPER",
+            "LOWER",
+            "TRIM",
+            "REPLACE",
+            "ROUND",
+            "ABS",
+            "DATETIME",
+            "DATE",
+            "TIME",
+            "STRFTIME",
+            "PRAGMA",
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK",
+            "TRANSACTION",
+            "SAVEPOINT",
+            "RELEASE",
+            "ATTACH",
+            "DETACH",
+            "DATABASE",
+            "TEMPORARY",
+            "TEMP",
+            "VIEW",
+            "TRIGGER",
+            "IF",
+            "AUTOINCREMENT",
+            "EXPLAIN",
         ]
     }
 
     /// Get dot commands
     fn get_dot_commands() -> Vec<&'static str> {
         vec![
-            ".help", ".quit", ".exit", ".tables", ".schema", ".mode", ".headers",
-            ".show", ".dump", ".import", ".output", ".read", ".databases",
-            ".separator", ".nullvalue", ".timer", ".echo", ".bail",
+            ".help",
+            ".quit",
+            ".exit",
+            ".tables",
+            ".schema",
+            ".mode",
+            ".headers",
+            ".show",
+            ".dump",
+            ".import",
+            ".output",
+            ".read",
+            ".databases",
+            ".separator",
+            ".nullvalue",
+            ".timer",
+            ".echo",
+            ".bail",
         ]
     }
 
@@ -142,26 +250,17 @@ impl SqlCompleter {
 
                     // .headers on|off - suggest on/off
                     if dot_cmd == ".headers" {
-                        return Self::get_on_off()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect();
+                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
                     }
 
                     // .timer on|off - suggest on/off
                     if dot_cmd == ".timer" {
-                        return Self::get_on_off()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect();
+                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
                     }
 
                     // .echo on|off - suggest on/off
                     if dot_cmd == ".echo" {
-                        return Self::get_on_off()
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect();
+                        return Self::get_on_off().iter().map(|s| s.to_string()).collect();
                     }
 
                     // .import FILE TABLE - suggest table names on second argument
@@ -184,8 +283,12 @@ impl SqlCompleter {
         // After FROM, JOIN, UPDATE, INTO, TABLE - suggest table names
         if words.len() >= 2 {
             let prev_word = words[words.len() - 2].to_uppercase();
-            if prev_word == "FROM" || prev_word == "JOIN" || prev_word == "UPDATE"
-                || prev_word == "INTO" || prev_word == "TABLE" {
+            if prev_word == "FROM"
+                || prev_word == "JOIN"
+                || prev_word == "UPDATE"
+                || prev_word == "INTO"
+                || prev_word == "TABLE"
+            {
                 completions.extend(self.cached_tables.iter().cloned());
                 return completions;
             }
@@ -215,11 +318,7 @@ impl SqlCompleter {
         }
 
         // Default: suggest SQL keywords and table names
-        completions.extend(
-            Self::get_sql_keywords()
-                .iter()
-                .map(|s| s.to_string())
-        );
+        completions.extend(Self::get_sql_keywords().iter().map(|s| s.to_string()));
         completions.extend(self.cached_tables.iter().cloned());
 
         completions
@@ -259,9 +358,7 @@ impl Completer for SqlCompleter {
         // Filter candidates that match the current word
         let matches: Vec<Pair> = candidates
             .into_iter()
-            .filter(|candidate| {
-                candidate.to_lowercase().starts_with(&word_lower)
-            })
+            .filter(|candidate| candidate.to_lowercase().starts_with(&word_lower))
             .map(|candidate| Pair {
                 display: candidate.clone(),
                 replacement: candidate,
@@ -271,3 +368,6 @@ impl Completer for SqlCompleter {
         Ok((start, matches))
     }
 }
+
+#[cfg(test)]
+mod tests;

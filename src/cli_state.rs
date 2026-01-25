@@ -162,3 +162,6 @@ fn is_color_supported() -> bool {
     // Use is-terminal to check if we're outputting to a terminal
     is_terminal::is_terminal(&io::stdout())
 }
+
+#[cfg(test)]
+mod tests;

@@ -190,34 +190,4 @@ pub fn get_schema(conn: &Connection, table: &str) -> Result<SchemaInfo> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_db_ops() {
-        let conn = Connection::open_in_memory().expect("Failed to open in-memory DB");
-
-        // 1. Create table
-        let result = execute_query(
-            &conn,
-            "CREATE TABLE test (id INTEGER PRIMARY KEY, val TEXT)",
-        );
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap().rows_affected, Some(0));
-
-        // 2. Insert
-        let result = execute_query(&conn, "INSERT INTO test (val) VALUES ('hello')");
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap().rows_affected, Some(1));
-
-        // 3. Select
-        let result = execute_query(&conn, "SELECT * FROM test").unwrap();
-        assert_eq!(result.columns, vec!["id", "val"]);
-        assert_eq!(result.rows.len(), 1);
-        assert_eq!(result.rows[0][1], "hello");
-
-        // 4. Get Tables
-        let tables = get_tables(&conn).unwrap();
-        assert!(tables.contains(&"test".to_string()));
-    }
-}
+mod tests;

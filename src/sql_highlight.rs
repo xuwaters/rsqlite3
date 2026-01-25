@@ -61,3 +61,6 @@ thread_local! {
 pub fn highlight_sql(sql: &str) -> String {
     HIGHLIGHTER.with(|h| h.highlight(sql))
 }
+
+#[cfg(test)]
+mod tests;
