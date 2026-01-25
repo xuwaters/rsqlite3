@@ -16,6 +16,7 @@ A drop-in replacement for the sqlite3 CLI written in Rust with enhanced features
 - **csv** - Comma-separated values with proper quoting
 - **column** - Aligned columns
 - **json** - JSON array output
+- **jsonl** - JSON Lines (one object per line)
 - **line** - One value per line
 - **markdown** - Markdown table format
 
@@ -35,15 +36,18 @@ A drop-in replacement for the sqlite3 CLI written in Rust with enhanced features
 - `.import FILE TABLE` - Import CSV into table
 - `.output [FILE]` - Redirect output to file
 - `.read FILE` - Execute SQL from file
+- `.open FILE` - Close existing database and reopen FILE
 
 **Database Operations:**
 - `.databases` - List attached databases
 - `.separator SEP` - Set column separator
 - `.nullvalue STRING` - Set NULL display value
+- `.width NUM1 NUM2 ...` - Set column widths for "column" mode
 
 **Other:**
 - `.timer on|off` - Show query execution time
 - `.echo on|off` - Echo commands before executing
+- `.bail on|off` - Stop after hitting an error
 
 ## Installation
 
@@ -74,20 +78,20 @@ rsqlite3 database.db
 ```
 
 ```
-rsqlite3 version 0.1.0
+rsqlite3 version 1.0.0
 Enter ".help" for usage hints.
 Connected to database.db
-sqlite> CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
-sqlite> INSERT INTO users VALUES (1, 'Alice');
-sqlite> SELECT * FROM users;
+rsqlite3> CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+rsqlite3> INSERT INTO users VALUES (1, 'Alice');
+rsqlite3> SELECT * FROM users;
 1|Alice
-sqlite> .mode column
-sqlite> .headers on
-sqlite> SELECT * FROM users;
+rsqlite3> .mode column
+rsqlite3> .headers on
+rsqlite3> SELECT * FROM users;
 id  name
 --  -----
 1   Alice
-sqlite> .quit
+rsqlite3> .quit
 ```
 
 ### One-Shot SQL
@@ -119,7 +123,7 @@ Arguments:
 Options:
   -H, --header              Show column headers
       --noheader            Do not show column headers
-  -m, --mode <MODE>         Set output mode (list, csv, column, json, line, table, markdown)
+  -m, --mode <MODE>         Set output mode (list, csv, column, json, jsonl, line, table, markdown)
   -s, --separator <SEP>     Set column separator for list mode
   -n, --nullvalue <TEXT>    Set NULL value display string
   -r, --readonly            Open database in read-only mode
@@ -235,11 +239,14 @@ src/
 ├── main.rs           - CLI entry point and argument parsing
 ├── repl.rs           - REPL loop and interactive shell
 ├── cli_state.rs      - Session state and configuration
-├── db.rs             - Database operations (simplified from TUI version)
+├── db.rs             - Database operations
 ├── sql_executor.rs   - SQL execution with formatting
 ├── output.rs         - Output formatting system
 ├── dot_commands.rs   - Dot command handlers
-└── import_export.rs  - Import/export functionality
+├── import_export.rs  - Import/export functionality
+├── completion.rs     - Tab completion logic
+├── lsp.rs            - Language server protocol features (internal)
+└── sql_highlight.rs  - Syntax highlighting
 ```
 
 ### Building
@@ -260,7 +267,7 @@ RUST_LOG=debug cargo run
 
 ## License
 
-MIT
+MIT OR Apache-2.0
 
 ## Contributing
 

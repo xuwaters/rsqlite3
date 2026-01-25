@@ -165,7 +165,7 @@ impl Repl {
     }
 
     fn print_welcome(&self) {
-        println!("rsqlite3 version 0.1.0");
+        println!("rsqlite3 version {}", env!("CARGO_PKG_VERSION"));
         println!("Enter \".help\" for usage hints.");
         println!("Connected to {}", self.state.database_path.display());
     }
