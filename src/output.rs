@@ -199,7 +199,11 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
 
     let null_val = &state.null_value;
 
-    // Calculate column widths
+    // Calculate column widths with terminal size awareness
+    let term_width = terminal_size::terminal_size()
+        .map(|(w, _)| w.0 as usize)
+        .unwrap_or(80);
+
     let mut widths: Vec<usize> = result.columns.iter().map(|h| h.len()).collect();
 
     for row in &result.rows {
@@ -209,7 +213,16 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
         }
     }
 
+    // Limit column widths to prevent overflow
+    let max_col_width = 50;
+    for width in &mut widths {
+        *width = (*width).min(max_col_width);
+    }
+
     let mut output = String::new();
+
+    // Use color if enabled
+    let use_color = state.color_enabled;
 
     // Top border
     output.push_str("┌");
@@ -228,7 +241,12 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
             if i > 0 {
                 output.push_str("│");
             }
-            output.push_str(&format!(" {:<width$} ", header, width = widths[i]));
+            let header_text = if use_color {
+                format!(" {} ", colorize_header(header, widths[i]))
+            } else {
+                format!(" {:<width$} ", truncate_string(header, widths[i]), width = widths[i])
+            };
+            output.push_str(&header_text);
         }
         output.push_str("│\n");
 
@@ -243,15 +261,24 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
         output.push_str("┤\n");
     }
 
-    // Rows
-    for row in &result.rows {
+    // Rows with alternating colors
+    for (row_idx, row) in result.rows.iter().enumerate() {
         output.push_str("│");
         for (i, cell) in row.iter().enumerate() {
             if i > 0 {
                 output.push_str("│");
             }
             let val = if cell == "NULL" { null_val } else { cell };
-            output.push_str(&format!(" {:<width$} ", val, width = widths[i]));
+            let truncated = truncate_string(val, widths[i]);
+
+            let cell_text = if use_color && cell == "NULL" {
+                format!(" {} ", colorize_null(&truncated, widths[i]))
+            } else if use_color && row_idx % 2 == 1 {
+                format!(" {} ", colorize_alt_row(&truncated, widths[i]))
+            } else {
+                format!(" {:<width$} ", truncated, width = widths[i])
+            };
+            output.push_str(&cell_text);
         }
         output.push_str("│\n");
     }
@@ -264,9 +291,53 @@ fn format_table(result: &QueryResult, state: &CliState) -> Result<String> {
         }
         output.push_str(&"─".repeat(width + 2));
     }
-    output.push_str("┘\n");
+    output.push_str("┘");
 
-    Ok(output.trim_end().to_string())
+    // Add row count footer
+    if use_color {
+        output.push_str(&format!("\n{}", colorize_footer(&format!("({} row{})", result.rows.len(), if result.rows.len() == 1 { "" } else { "s" }))));
+    } else {
+        output.push_str(&format!("\n({} row{})", result.rows.len(), if result.rows.len() == 1 { "" } else { "s" }));
+    }
+
+    Ok(output)
+}
+
+/// Truncate string to fit width, adding ellipsis if needed
+fn truncate_string(s: &str, max_width: usize) -> String {
+    if s.len() <= max_width {
+        s.to_string()
+    } else if max_width <= 3 {
+        s.chars().take(max_width).collect()
+    } else {
+        let mut result: String = s.chars().take(max_width - 3).collect();
+        result.push_str("...");
+        result
+    }
+}
+
+/// Colorize header text
+fn colorize_header(text: &str, width: usize) -> String {
+    use nu_ansi_term::Color;
+    format!("{:<width$}", Color::Cyan.bold().paint(text), width = width)
+}
+
+/// Colorize NULL values
+fn colorize_null(text: &str, width: usize) -> String {
+    use nu_ansi_term::Color;
+    format!("{:<width$}", Color::DarkGray.italic().paint(text), width = width)
+}
+
+/// Colorize alternating rows
+fn colorize_alt_row(text: &str, width: usize) -> String {
+    use nu_ansi_term::Color;
+    format!("{:<width$}", Color::White.dimmed().paint(text), width = width)
+}
+
+/// Colorize footer
+fn colorize_footer(text: &str) -> String {
+    use nu_ansi_term::Color;
+    Color::Green.dimmed().paint(text).to_string()
 }
 
 /// Format as Markdown table

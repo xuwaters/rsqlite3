@@ -1,17 +1,20 @@
 use rusqlite::Connection;
 use rustyline::error::ReadlineError;
-use rustyline::DefaultEditor;
+use rustyline::Editor;
+use rustyline::config::Builder as ConfigBuilder;
+use rustyline::history::DefaultHistory;
 use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use crate::cli_state::CliState;
+use crate::completion::SqlCompleter;
 use crate::dot_commands;
 use crate::sql_executor;
 
 pub struct Repl {
     conn: Connection,
     pub state: CliState,
-    editor: DefaultEditor,
+    editor: Editor<SqlCompleter, DefaultHistory>,
     sql_buffer: String,
 }
 
@@ -21,7 +24,18 @@ impl Repl {
             .with_context(|| format!("Failed to open database: {}", db_path.display()))?;
 
         let state = CliState::new(db_path.clone());
-        let editor = DefaultEditor::new()?;
+
+        // Create completer with database path
+        let mut completer = SqlCompleter::new(db_path.display().to_string());
+        let _ = completer.refresh_cache(); // Initial cache refresh
+
+        // Configure editor with completion
+        let config = ConfigBuilder::new()
+            .auto_add_history(true)
+            .build();
+
+        let mut editor = Editor::with_config(config)?;
+        editor.set_helper(Some(completer));
 
         Ok(Self {
             conn,
@@ -48,9 +62,6 @@ impl Repl {
 
             match readline {
                 Ok(line) => {
-                    // Add to history
-                    let _ = self.editor.add_history_entry(&line);
-
                     // Process the line
                     if let Err(e) = self.process_line(&line) {
                         eprintln!("Error: {}", e);
@@ -113,7 +124,16 @@ impl Repl {
     }
 
     fn process_dot_command(&mut self, command: &str) -> Result<()> {
-        dot_commands::execute(&self.conn, command, &mut self.state)
+        let result = dot_commands::execute(&self.conn, command, &mut self.state);
+
+        // Refresh completion cache after certain commands
+        if command.starts_with(".schema") || command.starts_with(".tables") {
+            if let Some(helper) = self.editor.helper_mut() {
+                let _ = helper.refresh_cache();
+            }
+        }
+
+        result
     }
 
     fn is_complete_statement(&self, sql: &str) -> bool {

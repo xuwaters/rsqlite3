@@ -1,4 +1,5 @@
 mod cli_state;
+mod completion;
 mod db;
 mod dot_commands;
 mod import_export;

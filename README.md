@@ -145,9 +145,20 @@ rsqlite3 data.db "SELECT * FROM users" --mode column --header
 rsqlite3 data.db "SELECT * FROM products" --mode json
 ```
 
-**Table mode (pretty printing):**
+**Table mode (pretty printing with colors):**
 ```bash
-rsqlite3 data.db "SELECT * FROM orders" --mode table --header
+rsqlite3 data.db "SELECT * FROM orders" --mode table --header --color
+```
+
+Output:
+```
+┌────┬───────────┬────────┐
+│ id │ product   │ amount │
+├────┼───────────┼────────┤
+│ 1  │ Laptop    │ 999.99 │
+│ 2  │ Mouse     │ 29.99  │
+└────┴───────────┴────────┘
+(2 rows)
 ```
 
 **CSV export to file:**
@@ -165,14 +176,32 @@ rsqlite3 data.db ".import users.csv users"
 rsqlite3 data.db ".dump" > backup.sql
 ```
 
-## Enhanced Features (Planned)
+## Enhanced Features ✨
 
-The following features are planned for future releases:
+### Smart Tab Completion
+- **Context-aware completion** - SQL keywords, table names, and column names
+- **Dot command completion** - All dot commands are auto-completable
+- **Automatic cache refresh** - Database schema is cached and auto-updated
+- **Multi-context support** - Different suggestions based on SQL context
 
-- **Syntax highlighting** - Colorized SQL keywords and output
-- **Smart tab completion** - Context-aware completion for tables, columns, and SQL keywords
-- **Better error messages** - More helpful error reporting
-- **Performance improvements** - Optimizations for large result sets
+```sql
+SELECT * FROM <Tab>     -- Shows all tables
+SELECT n<Tab>           -- Completes column names
+.<Tab>                  -- Shows all dot commands
+```
+
+### Enhanced Table UI
+- **Beautiful box-drawing tables** - Clean, professional output
+- **Color support** - Cyan headers, alternating rows, NULL highlighting
+- **Smart column widths** - Terminal-aware with automatic truncation
+- **Row count footer** - Always shows total rows returned
+
+```bash
+# Beautiful colored tables
+rsqlite3 data.db "SELECT * FROM users" --mode table --header --color
+```
+
+For detailed information about these features, see [FEATURES.md](FEATURES.md).
 
 ## Compatibility
 
