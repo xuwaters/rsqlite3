@@ -5,6 +5,7 @@ edition = "2021"
 description = "A drop-in replacement for sqlite3 CLI with enhanced features"
 authors = ["Wei Xu"]
 license-file = "LICENSE"
+license = "MIT"
 repository = "https://github.com/xuwaters/rsqlite3.git"
 readme = "README.md"
 
