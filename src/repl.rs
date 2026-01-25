@@ -9,7 +9,7 @@ use rustyline::Editor;
 
 use crate::cli_state::CliState;
 use crate::completion::SqlCompleter;
-use crate::dot_commands::{self, CommandResult};
+use crate::dot_commands::{self, CommandResult, DotCommand};
 use crate::sql_executor;
 
 pub struct Repl {
@@ -145,7 +145,9 @@ impl Repl {
         let result = dot_commands::execute(&self.conn, command, &mut self.state);
 
         // Refresh completion cache after certain commands
-        if command.starts_with(".schema") || command.starts_with(".tables") {
+        if command.starts_with(DotCommand::Schema.as_str())
+            || command.starts_with(DotCommand::Tables.as_str())
+        {
             if let Some(helper) = self.editor.helper_mut() {
                 let _ = helper.refresh_cache();
             }
