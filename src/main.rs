@@ -296,7 +296,7 @@ fn run_app<B: ratatui::backend::Backend>(
                         }
                         KeyCode::Char(']') => app.next_tab(),
                         KeyCode::Esc => {
-                            if app.edit_mode != app::EditMode::Browse {
+                            if app.editable_data.is_some() {
                                 app.exit_edit_mode();
                             }
                         }

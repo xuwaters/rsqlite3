@@ -1,20 +1,20 @@
-use crate::db::{Db, DbRequest, DbResponse, QueryParams, EditableQueryResult, RowChange, RowState, CellValue};
-use crate::dialogs::{Dialog, CreateTableState, DeleteTableState, CreateIndexState, ColumnField, IndexField, ExportDialogState, ExportSource, ExportField, ExportFormat};
+use crate::db::{
+    CellValue, Db, DbRequest, DbResponse, EditableQueryResult, QueryParams, RowChange, RowState,
+};
+use crate::dialogs::{
+    ColumnField, CreateIndexState, CreateTableState, DeleteTableState, Dialog, ExportDialogState,
+    ExportField, ExportFormat, ExportSource, IndexField,
+};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::collections::HashMap;
 use tui_textarea::TextArea;
 
 #[derive(Debug, PartialEq)]
-pub enum InputMode {
-    Normal,
-    Editing,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum EditorMode {
-    Normal,  // Vim-like normal mode - Enter executes query
-    Insert,  // Edit mode - normal text editing
+pub enum MainTab {
+    Data,
+    Query,
+    Structure,
 }
 
 #[derive(Debug, PartialEq)]
@@ -27,25 +27,10 @@ pub enum Focus {
     CellEditor,
 }
 
-#[derive(Debug, PartialEq)]
-pub enum EditMode {
-    Browse,
-    Edit,
-    Insert,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum MainTab {
-    Data,
-    Query,
-    Structure,
-}
-
 pub struct App<'a> {
     pub db: Db,
     pub db_rx: Receiver<DbResponse>,
 
-    pub input_mode: InputMode,
     pub focus: Focus,
     pub active_tab: MainTab,
     pub should_quit: bool,
@@ -65,7 +50,6 @@ pub struct App<'a> {
     pub history_scroll_state: usize,
 
     // Data editing fields
-    pub edit_mode: EditMode,
     pub editable_data: Option<EditableQueryResult>,
     pub grid_cursor: (usize, usize), // (row, col)
     pub cell_editor: Option<TextArea<'a>>,
@@ -90,7 +74,6 @@ impl<'a> App<'a> {
         Self {
             db,
             db_rx: rx,
-            input_mode: InputMode::Normal,
             focus: Focus::Sidebar,
             active_tab: MainTab::Query,
             should_quit: false,
@@ -104,7 +87,6 @@ impl<'a> App<'a> {
             structure: None,
             query_history: Vec::new(),
             history_scroll_state: 0,
-            edit_mode: EditMode::Browse,
             editable_data: None,
             grid_cursor: (0, 0),
             cell_editor: None,
@@ -143,7 +125,7 @@ impl<'a> App<'a> {
                     self.last_error = None;
                     self.db.send(DbRequest::GetTables);
                     // Refresh editable data if in edit mode
-                    if self.edit_mode != EditMode::Browse {
+                    if self.editable_data.is_some() {
                         if let Some(ref data) = self.editable_data {
                             if let Some(ref table_name) = data.table_name {
                                 self.db.send(DbRequest::GetEditableData(table_name.clone()));
@@ -158,7 +140,6 @@ impl<'a> App<'a> {
                 DbResponse::EditableData(data) => {
                     self.editable_data = Some(data);
                     self.grid_cursor = (0, 0);
-                    self.edit_mode = EditMode::Edit;
                     self.focus = Focus::DataGrid;
                     self.log("Editable data loaded - Press 'e' or F2 to edit cells".to_string());
                 }
@@ -195,7 +176,7 @@ impl<'a> App<'a> {
     pub fn toggle_focus(&mut self) {
         self.focus = match self.focus {
             Focus::Sidebar => {
-                if self.edit_mode != EditMode::Browse && self.editable_data.is_some() {
+                if self.editable_data.is_some() {
                     Focus::DataGrid
                 } else {
                     Focus::Results
@@ -322,8 +303,11 @@ impl<'a> App<'a> {
     pub fn execute_custom_query(&mut self) {
         let lines = self.editor.lines();
         let query = lines.join("\n");
-        log::debug!("execute_custom_query called - query length: {} chars, trimmed empty: {}",
-            query.len(), query.trim().is_empty());
+        log::debug!(
+            "execute_custom_query called - query length: {} chars, trimmed empty: {}",
+            query.len(),
+            query.trim().is_empty()
+        );
         if !query.trim().is_empty() {
             log::info!("Executing query: {}", query);
             self.log("Executing custom query...".to_string());
@@ -411,7 +395,6 @@ impl<'a> App<'a> {
                     }
                     self.cell_editor = Some(editor);
                     self.focus = Focus::CellEditor;
-                    self.input_mode = InputMode::Editing;
                 }
             }
         }
@@ -429,14 +412,18 @@ impl<'a> App<'a> {
                         if new_value != old_value {
                             cell.value = new_value.clone();
                             cell.is_modified = true;
-                            cell.is_null = new_value.trim().is_empty() || new_value.eq_ignore_ascii_case("null");
+                            cell.is_null = new_value.trim().is_empty()
+                                || new_value.eq_ignore_ascii_case("null");
 
                             // Mark row as modified
                             if row.row_state == RowState::Unchanged {
                                 row.row_state = RowState::Modified;
                             }
 
-                            self.log(format!("Cell modified at ({}, {})", self.grid_cursor.0, self.grid_cursor.1));
+                            self.log(format!(
+                                "Cell modified at ({}, {})",
+                                self.grid_cursor.0, self.grid_cursor.1
+                            ));
                         }
                     }
                 }
@@ -445,26 +432,26 @@ impl<'a> App<'a> {
 
         self.cell_editor = None;
         self.focus = Focus::DataGrid;
-        self.input_mode = InputMode::Normal;
     }
 
     pub fn cancel_cell_edit(&mut self) {
         self.cell_editor = None;
         self.focus = Focus::DataGrid;
-        self.input_mode = InputMode::Normal;
         self.log("Cell edit cancelled".to_string());
     }
 
     pub fn insert_new_row(&mut self) {
         if let Some(data) = &mut self.editable_data {
-            let new_cells: Vec<CellValue> = data.columns.iter().map(|col| {
-                CellValue {
+            let new_cells: Vec<CellValue> = data
+                .columns
+                .iter()
+                .map(|col| CellValue {
                     value: String::new(),
                     data_type: col.data_type.clone(),
                     is_null: true,
                     is_modified: false,
-                }
-            }).collect();
+                })
+                .collect();
 
             let new_row = crate::db::Row {
                 cells: new_cells,
@@ -519,7 +506,7 @@ impl<'a> App<'a> {
                                 "NULL".to_string()
                             } else {
                                 cell.value.clone()
-                            }
+                            },
                         );
                     }
                 }
@@ -556,7 +543,8 @@ impl<'a> App<'a> {
     }
 
     pub fn rollback_changes(&mut self) {
-        let table_name = self.editable_data
+        let table_name = self
+            .editable_data
             .as_ref()
             .and_then(|data| data.table_name.clone());
 
@@ -568,7 +556,6 @@ impl<'a> App<'a> {
     }
 
     pub fn exit_edit_mode(&mut self) {
-        self.edit_mode = EditMode::Browse;
         self.editable_data = None;
         self.cell_editor = None;
         self.pending_changes.clear();
@@ -606,101 +593,93 @@ impl<'a> App<'a> {
 
     pub fn handle_create_table_input(&mut self, c: char) {
         match &mut self.active_dialog {
-            Dialog::CreateTable(state) => {
-                match state.editing_field {
-                    ColumnField::TableName => {
-                        state.builder.name.push(c);
-                    }
-                    ColumnField::Name => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            col.name.push(c);
-                        }
-                    }
-                    ColumnField::Type => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            col.data_type.push(c);
-                        }
-                    }
-                    ColumnField::Default => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            if col.default_value.is_none() {
-                                col.default_value = Some(String::new());
-                            }
-                            if let Some(default) = &mut col.default_value {
-                                default.push(c);
-                            }
-                        }
-                    }
-                    _ => {}
+            Dialog::CreateTable(state) => match state.editing_field {
+                ColumnField::TableName => {
+                    state.builder.name.push(c);
                 }
-            }
+                ColumnField::Name => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        col.name.push(c);
+                    }
+                }
+                ColumnField::Type => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        col.data_type.push(c);
+                    }
+                }
+                ColumnField::Default => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        if col.default_value.is_none() {
+                            col.default_value = Some(String::new());
+                        }
+                        if let Some(default) = &mut col.default_value {
+                            default.push(c);
+                        }
+                    }
+                }
+                _ => {}
+            },
             Dialog::ExportData(state) => {
                 if state.editing_field == ExportField::FilePath {
                     state.file_path.push(c);
                 }
             }
-            Dialog::CreateIndex(state) => {
-                match state.editing_field {
-                    IndexField::Name => {
-                        state.index.name.push(c);
-                    }
-                    IndexField::Columns => {
-                        if let Some(last_col) = state.index.columns.last_mut() {
-                            last_col.push(c);
-                        }
-                    }
-                    _ => {}
+            Dialog::CreateIndex(state) => match state.editing_field {
+                IndexField::Name => {
+                    state.index.name.push(c);
                 }
-            }
+                IndexField::Columns => {
+                    if let Some(last_col) = state.index.columns.last_mut() {
+                        last_col.push(c);
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
 
     pub fn handle_create_table_backspace(&mut self) {
         match &mut self.active_dialog {
-            Dialog::CreateTable(state) => {
-                match state.editing_field {
-                    ColumnField::TableName => {
-                        state.builder.name.pop();
-                    }
-                    ColumnField::Name => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            col.name.pop();
-                        }
-                    }
-                    ColumnField::Type => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            col.data_type.pop();
-                        }
-                    }
-                    ColumnField::Default => {
-                        if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
-                            if let Some(default) = &mut col.default_value {
-                                default.pop();
-                            }
-                        }
-                    }
-                    _ => {}
+            Dialog::CreateTable(state) => match state.editing_field {
+                ColumnField::TableName => {
+                    state.builder.name.pop();
                 }
-            }
+                ColumnField::Name => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        col.name.pop();
+                    }
+                }
+                ColumnField::Type => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        col.data_type.pop();
+                    }
+                }
+                ColumnField::Default => {
+                    if let Some(col) = state.builder.columns.get_mut(state.selected_column_index) {
+                        if let Some(default) = &mut col.default_value {
+                            default.pop();
+                        }
+                    }
+                }
+                _ => {}
+            },
             Dialog::ExportData(state) => {
                 if state.editing_field == ExportField::FilePath {
                     state.file_path.pop();
                 }
             }
-            Dialog::CreateIndex(state) => {
-                match state.editing_field {
-                    IndexField::Name => {
-                        state.index.name.pop();
-                    }
-                    IndexField::Columns => {
-                        if let Some(last_col) = state.index.columns.last_mut() {
-                            last_col.pop();
-                        }
-                    }
-                    _ => {}
+            Dialog::CreateIndex(state) => match state.editing_field {
+                IndexField::Name => {
+                    state.index.name.pop();
                 }
-            }
+                IndexField::Columns => {
+                    if let Some(last_col) = state.index.columns.last_mut() {
+                        last_col.pop();
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -801,24 +780,20 @@ impl<'a> App<'a> {
 
     pub fn handle_dialog_toggle(&mut self) {
         match &mut self.active_dialog {
-            Dialog::CreateTable(state) => {
-                match state.editing_field {
-                    ColumnField::NotNull => state.toggle_not_null(),
-                    ColumnField::PrimaryKey => state.toggle_primary_key(),
-                    ColumnField::AutoIncrement => state.toggle_auto_increment(),
-                    _ => {}
-                }
-            }
+            Dialog::CreateTable(state) => match state.editing_field {
+                ColumnField::NotNull => state.toggle_not_null(),
+                ColumnField::PrimaryKey => state.toggle_primary_key(),
+                ColumnField::AutoIncrement => state.toggle_auto_increment(),
+                _ => {}
+            },
             Dialog::CreateIndex(state) => {
                 state.toggle_unique();
             }
-            Dialog::ExportData(state) => {
-                match state.editing_field {
-                    ExportField::Format => state.cycle_format(),
-                    ExportField::IncludeSchema => state.toggle_include_schema(),
-                    _ => {}
-                }
-            }
+            Dialog::ExportData(state) => match state.editing_field {
+                ExportField::Format => state.cycle_format(),
+                ExportField::IncludeSchema => state.toggle_include_schema(),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -853,7 +828,12 @@ impl<'a> App<'a> {
 
     pub fn submit_export(&mut self) {
         let export_params = if let Dialog::ExportData(state) = &self.active_dialog {
-            Some((state.format.clone(), state.file_path.clone(), state.source.clone(), state.include_schema))
+            Some((
+                state.format.clone(),
+                state.file_path.clone(),
+                state.source.clone(),
+                state.include_schema,
+            ))
         } else {
             None
         };
@@ -888,7 +868,10 @@ impl<'a> App<'a> {
                             self.db.send(DbRequest::ExportCsv { sql, path });
                         }
                         ExportFormat::Json => {
-                            self.log(format!("Exporting table '{}' to JSON: {}", table_name, path));
+                            self.log(format!(
+                                "Exporting table '{}' to JSON: {}",
+                                table_name, path
+                            ));
                             self.db.send(DbRequest::ExportJson { sql, path });
                         }
                         ExportFormat::SqlDump => {

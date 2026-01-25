@@ -1,11 +1,11 @@
-use crate::app::{App, Focus, MainTab, EditMode};
+use crate::app::{App, Focus, MainTab};
 use crate::db::RowState;
-use crate::dialogs::{Dialog, ColumnField};
+use crate::dialogs::{ColumnField, Dialog};
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect, Alignment},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Row, Table, Tabs, Clear},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table, Tabs},
     Frame,
 };
 
@@ -97,7 +97,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match app.active_tab {
         MainTab::Data => {
             // Draw editable grid if in edit mode, otherwise normal results table
-            if app.edit_mode != EditMode::Browse && app.editable_data.is_some() {
+            if app.editable_data.is_some() {
                 draw_editable_grid(f, app, content_area);
             } else {
                 draw_results_table(f, app, content_area);
@@ -326,8 +326,11 @@ fn draw_editable_grid(f: &mut Frame, app: &mut App, area: Rect) {
         // Header row
         let header_cells = data.columns.iter().map(|h| {
             let pk_indicator = if h.is_pk { " 🔑" } else { "" };
-            ratatui::widgets::Cell::from(format!("{}{}", h.name, pk_indicator))
-                .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            ratatui::widgets::Cell::from(format!("{}{}", h.name, pk_indicator)).style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
         });
         let header = Row::new(header_cells).height(1).bottom_margin(1);
 
@@ -378,14 +381,12 @@ fn draw_editable_grid(f: &mut Frame, app: &mut App, area: Rect) {
             data.table_name.as_ref().unwrap_or(&"Unknown".to_string())
         );
 
-        let table = Table::new(rows, constraints)
-            .header(header)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(title)
-                    .border_style(grid_border_style),
-            );
+        let table = Table::new(rows, constraints).header(header).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(title)
+                .border_style(grid_border_style),
+        );
 
         f.render_widget(table, area);
     }
@@ -426,25 +427,42 @@ fn draw_status_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let mut status_parts = Vec::new();
 
     // Edit mode indicator
-    let mode_text = match app.edit_mode {
-        EditMode::Browse => Span::styled("BROWSE", Style::default().fg(Color::Cyan)),
-        EditMode::Edit => Span::styled("EDIT", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-        EditMode::Insert => Span::styled("INSERT", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+    // Edit mode indicator
+    let mode_text = if app.editable_data.is_some() {
+        if app.focus == Focus::CellEditor {
+            Span::styled(
+                "EDITING CELL",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::styled(
+                "EDITING TABLE",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
+        }
+    } else {
+        Span::styled("BROWSE", Style::default().fg(Color::Cyan))
     };
     status_parts.push(mode_text);
     status_parts.push(Span::raw(" │ "));
 
     // Pending changes count
-    if app.edit_mode != EditMode::Browse {
-        if let Some(data) = &app.editable_data {
-            let modified_count = data.rows.iter().filter(|r| r.row_state != RowState::Unchanged).count();
-            if modified_count > 0 {
-                status_parts.push(Span::styled(
-                    format!("{} pending", modified_count),
-                    Style::default().fg(Color::Yellow),
-                ));
-                status_parts.push(Span::raw(" │ "));
-            }
+    if let Some(data) = &app.editable_data {
+        let modified_count = data
+            .rows
+            .iter()
+            .filter(|r| r.row_state != RowState::Unchanged)
+            .count();
+        if modified_count > 0 {
+            status_parts.push(Span::styled(
+                format!("{} pending", modified_count),
+                Style::default().fg(Color::Yellow),
+            ));
+            status_parts.push(Span::raw(" │ "));
         }
     }
 
@@ -510,17 +528,19 @@ fn draw_create_table_dialog(f: &mut Frame, state: &crate::dialogs::CreateTableSt
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),  // Table name input
-            Constraint::Min(10),    // Column list
-            Constraint::Length(8),  // SQL Preview
-            Constraint::Length(3),  // Help text
+            Constraint::Length(3), // Table name input
+            Constraint::Min(10),   // Column list
+            Constraint::Length(8), // SQL Preview
+            Constraint::Length(3), // Help text
         ])
         .split(dialog_area);
 
     // Table Name Input
     let table_name_focused = state.editing_field == ColumnField::TableName;
     let table_name_style = if table_name_focused {
-        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
@@ -530,8 +550,7 @@ fn draw_create_table_dialog(f: &mut Frame, state: &crate::dialogs::CreateTableSt
         .title(" Table Name ")
         .border_style(table_name_style);
 
-    let table_name_text = Paragraph::new(state.builder.name.as_str())
-        .block(table_name_block);
+    let table_name_text = Paragraph::new(state.builder.name.as_str()).block(table_name_block);
 
     f.render_widget(table_name_text, chunks[0]);
 
@@ -551,8 +570,16 @@ fn draw_create_table_dialog(f: &mut Frame, state: &crate::dialogs::CreateTableSt
             let text = format!(
                 "{}{} {} {}{}{}",
                 pk_marker,
-                if col.name.is_empty() { "<name>" } else { &col.name },
-                if col.data_type.is_empty() { "<type>" } else { &col.data_type },
+                if col.name.is_empty() {
+                    "<name>"
+                } else {
+                    &col.name
+                },
+                if col.data_type.is_empty() {
+                    "<type>"
+                } else {
+                    &col.data_type
+                },
                 nn_marker,
                 ai_marker,
                 if let Some(def) = &col.default_value {
@@ -563,7 +590,9 @@ fn draw_create_table_dialog(f: &mut Frame, state: &crate::dialogs::CreateTableSt
             );
 
             let style = if is_selected {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
@@ -603,7 +632,7 @@ fn draw_create_table_dialog(f: &mut Frame, state: &crate::dialogs::CreateTableSt
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" SQL Preview ")
+                .title(" SQL Preview "),
         )
         .style(Style::default().fg(Color::Green));
 
@@ -668,36 +697,34 @@ fn draw_create_index_dialog(f: &mut Frame, state: &crate::dialogs::CreateIndexSt
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),  // Index name
-            Constraint::Length(3),  // Columns
-            Constraint::Length(3),  // Unique checkbox
-            Constraint::Length(3),  // Help
+            Constraint::Length(3), // Index name
+            Constraint::Length(3), // Columns
+            Constraint::Length(3), // Unique checkbox
+            Constraint::Length(3), // Help
         ])
         .split(dialog_area);
 
     // Index name
     let name_widget = Paragraph::new(state.index.name.as_str())
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Index Name ")
-        );
+        .block(Block::default().borders(Borders::ALL).title(" Index Name "));
     f.render_widget(name_widget, chunks[0]);
 
     // Columns (comma-separated)
     let columns_text = state.index.columns.join(", ");
-    let columns_widget = Paragraph::new(columns_text)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Columns (comma-separated) ")
-        );
+    let columns_widget = Paragraph::new(columns_text).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Columns (comma-separated) "),
+    );
     f.render_widget(columns_widget, chunks[1]);
 
     // Unique checkbox
-    let unique_text = if state.index.unique { "[X] UNIQUE" } else { "[ ] UNIQUE" };
-    let unique_widget = Paragraph::new(unique_text)
-        .block(Block::default().borders(Borders::ALL));
+    let unique_text = if state.index.unique {
+        "[X] UNIQUE"
+    } else {
+        "[ ] UNIQUE"
+    };
+    let unique_widget = Paragraph::new(unique_text).block(Block::default().borders(Borders::ALL));
     f.render_widget(unique_widget, chunks[2]);
 
     // Help
@@ -749,8 +776,7 @@ fn draw_export_dialog(f: &mut Frame, state: &crate::dialogs::ExportDialogState) 
         crate::dialogs::ExportSource::CurrentTable(name) => format!("Source: Table '{}'", name),
         crate::dialogs::ExportSource::AllTables => "Source: All Tables".to_string(),
     };
-    let source_widget = Paragraph::new(source_text)
-        .block(Block::default().borders(Borders::ALL));
+    let source_widget = Paragraph::new(source_text).block(Block::default().borders(Borders::ALL));
     f.render_widget(source_widget, chunks[0]);
 
     // Format selection
@@ -759,31 +785,33 @@ fn draw_export_dialog(f: &mut Frame, state: &crate::dialogs::ExportDialogState) 
         crate::dialogs::ExportFormat::Json => "JSON",
         crate::dialogs::ExportFormat::SqlDump => "SQL Dump",
     };
-    let format_widget = Paragraph::new(format_text)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Format (Space to change) ")
-                .border_style(if state.editing_field == crate::dialogs::ExportField::Format {
+    let format_widget = Paragraph::new(format_text).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Format (Space to change) ")
+            .border_style(
+                if state.editing_field == crate::dialogs::ExportField::Format {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
-                })
-        );
+                },
+            ),
+    );
     f.render_widget(format_widget, chunks[1]);
 
     // File path
-    let path_widget = Paragraph::new(state.file_path.as_str())
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" File Path ")
-                .border_style(if state.editing_field == crate::dialogs::ExportField::FilePath {
+    let path_widget = Paragraph::new(state.file_path.as_str()).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" File Path ")
+            .border_style(
+                if state.editing_field == crate::dialogs::ExportField::FilePath {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
-                })
-        );
+                },
+            ),
+    );
     f.render_widget(path_widget, chunks[2]);
 
     // Include schema checkbox
@@ -792,16 +820,14 @@ fn draw_export_dialog(f: &mut Frame, state: &crate::dialogs::ExportDialogState) 
     } else {
         "[ ] Include Schema"
     };
-    let schema_widget = Paragraph::new(schema_text)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(if state.editing_field == crate::dialogs::ExportField::IncludeSchema {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                })
-        );
+    let schema_widget =
+        Paragraph::new(schema_text).block(Block::default().borders(Borders::ALL).border_style(
+            if state.editing_field == crate::dialogs::ExportField::IncludeSchema {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            },
+        ));
     f.render_widget(schema_widget, chunks[3]);
 
     // Help
