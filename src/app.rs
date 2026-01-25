@@ -17,6 +17,13 @@ pub enum MainTab {
     Structure,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompletionState {
+    pub candidates: Vec<String>,
+    pub index: usize,
+    pub original_prefix: String,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Focus {
     Sidebar,
@@ -66,6 +73,9 @@ pub struct App<'a> {
     // Dialog state
     pub active_dialog: Dialog,
     pub dialog_input: String,
+
+    // Completion
+    pub completion_state: Option<CompletionState>,
 }
 
 impl<'a> App<'a> {
@@ -102,6 +112,7 @@ impl<'a> App<'a> {
             in_transaction: false,
             active_dialog: Dialog::None,
             dialog_input: String::new(),
+            completion_state: None,
         }
     }
 
@@ -368,6 +379,112 @@ impl<'a> App<'a> {
                 self.log("Loaded query from history".to_string());
             }
         }
+    }
+
+    pub fn handle_tab_completion(&mut self) {
+        let (candidate, prefix) = if let Some(state) = &mut self.completion_state {
+            // Already completing, cycle to next
+            state.index = (state.index + 1) % state.candidates.len();
+            let candidate = state.candidates[state.index].clone();
+            let prefix = state.original_prefix.clone();
+            (Some(candidate), Some(prefix))
+        } else {
+            (None, None)
+        };
+
+        if let (Some(candidate), Some(prefix)) = (candidate, prefix) {
+            self.apply_completion(&candidate, &prefix);
+            return;
+        }
+
+        // If we are here, we weren't completing. Start new completion.
+        let (prefix, _) = self.get_word_under_cursor();
+        if prefix.trim().is_empty() {
+            self.editor.insert_char('\t');
+            return;
+        }
+
+        let candidates = self.get_completions(&prefix);
+        if candidates.is_empty() {
+            self.editor.insert_char('\t');
+        } else {
+            let state = CompletionState {
+                candidates: candidates.clone(),
+                index: 0,
+                original_prefix: prefix.clone(),
+            };
+            self.apply_completion(&candidates[0], &prefix);
+            self.completion_state = Some(state);
+        }
+    }
+
+    pub fn reset_completion(&mut self) {
+        self.completion_state = None;
+    }
+
+    fn get_word_under_cursor(&self) -> (String, (usize, usize)) {
+        let cursor = self.editor.cursor();
+        let (row, col) = cursor;
+        let lines = self.editor.lines();
+        if row >= lines.len() {
+            return (String::new(), cursor);
+        }
+
+        let line = &lines[row];
+        // Find start of word
+        let mut start = col;
+        while start > 0 {
+            let c = line.chars().nth(start - 1).unwrap_or(' ');
+            if !c.is_alphanumeric() && c != '_' {
+                break;
+            }
+            start -= 1;
+        }
+
+        let prefix = line.chars().skip(start).take(col - start).collect();
+        (prefix, (row, start))
+    }
+
+    fn get_completions(&self, prefix: &str) -> Vec<String> {
+        let prefix_upper = prefix.to_uppercase();
+        let mut candidates = Vec::new();
+
+        // SQL Keywords
+        let keywords = vec![
+            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
+            "CREATE", "TABLE", "DROP", "ALTER", "INDEX", "PRIMARY", "KEY", "FOREIGN", "KEY",
+            "LEFT", "OUTER", "JOIN", "INNER", "JOIN", "ORDER", "BY", "GROUP", "BY", "LIMIT",
+            "OFFSET", "AND", "OR", "NOT", "NULL", "LIKE", "IN", "BETWEEN", "EXISTS", "CASE",
+            "WHEN", "THEN", "ELSE", "END", "AS", "DISTINCT", "ON", "COUNT", "SUM", "AVG", "MIN",
+            "MAX",
+        ];
+
+        for kw in keywords {
+            if kw.to_uppercase().starts_with(&prefix_upper) {
+                candidates.push(kw.to_string());
+            }
+        }
+
+        // Table names
+        for table in &self.tables {
+            if table.to_uppercase().starts_with(&prefix_upper) {
+                candidates.push(table.clone());
+            }
+        }
+
+        candidates.sort();
+        candidates.dedup();
+        candidates
+    }
+
+    fn apply_completion(&mut self, candidate: &str, prefix: &str) {
+        // Delete the prefix
+        for _ in 0..prefix.len() {
+            self.editor.move_cursor(tui_textarea::CursorMove::Back);
+            self.editor.delete_char();
+        }
+        // Insert the candidate
+        self.editor.insert_str(candidate);
     }
 
     // === Data Editing Methods ===

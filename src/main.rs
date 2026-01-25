@@ -282,9 +282,14 @@ where
                             },
                             app::EditorMode::Edit => match key.code {
                                 KeyCode::Esc => {
+                                    app.reset_completion();
                                     app.editor_mode = app::EditorMode::Normal;
                                 }
+                                KeyCode::Tab => {
+                                    app.handle_tab_completion();
+                                }
                                 _ => {
+                                    app.reset_completion();
                                     app.editor.input(key);
                                 }
                             },
