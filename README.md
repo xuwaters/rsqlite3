@@ -145,6 +145,11 @@ rsqlite3 data.db "SELECT * FROM users" --mode column --header
 rsqlite3 data.db "SELECT * FROM products" --mode json
 ```
 
+**JSON Lines output:**
+```bash
+rsqlite3 data.db "SELECT * FROM products" --mode jsonl
+```
+
 **Table mode (pretty printing with colors):**
 ```bash
 rsqlite3 data.db "SELECT * FROM orders" --mode table --header --color
