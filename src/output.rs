@@ -98,7 +98,19 @@ fn format_column(result: &QueryResult, state: &CliState) -> Result<String> {
     for row in &result.rows {
         for (i, cell) in row.iter().enumerate() {
             let val = if cell == "NULL" { null_val } else { cell };
-            widths[i] = widths[i].max(val.len());
+            if i < widths.len() {
+                widths[i] = widths[i].max(val.len());
+            } else {
+                // This shouldn't happen if result is consistent, but safeguard
+                widths.push(val.len());
+            }
+        }
+    }
+
+    // Apply manual widths from state
+    for (i, &width) in state.column_widths.iter().enumerate() {
+        if i < widths.len() && width > 0 {
+            widths[i] = width;
         }
     }
 
@@ -110,7 +122,14 @@ fn format_column(result: &QueryResult, state: &CliState) -> Result<String> {
             if i > 0 {
                 output.push_str("  ");
             }
-            output.push_str(&format!("{:<width$}", header, width = widths[i]));
+            let w = widths[i];
+            let content = if header.len() > w {
+                // Truncate if fixed width is smaller
+                &header[..w]
+            } else {
+                header
+            };
+            output.push_str(&format!("{:<width$}", content, width = w));
         }
         output.push('\n');
 
@@ -131,7 +150,9 @@ fn format_column(result: &QueryResult, state: &CliState) -> Result<String> {
                 output.push_str("  ");
             }
             let val = if cell == "NULL" { null_val } else { cell };
-            output.push_str(&format!("{:<width$}", val, width = widths[i]));
+            let w = widths[i];
+            let content = if val.len() > w { &val[..w] } else { val };
+            output.push_str(&format!("{:<width$}", content, width = w));
         }
         output.push('\n');
     }

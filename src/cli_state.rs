@@ -51,6 +51,7 @@ pub struct CliState {
     pub timer: bool,
     pub database_path: PathBuf,
     pub color_enabled: bool,
+    pub column_widths: Vec<usize>,
 }
 
 impl CliState {
@@ -66,6 +67,7 @@ impl CliState {
             timer: false,
             database_path,
             color_enabled: is_color_supported(),
+            column_widths: Vec::new(),
         }
     }
 
@@ -104,6 +106,11 @@ impl CliState {
         self.timer = timer;
     }
 
+    /// Set column widths
+    pub fn set_column_widths(&mut self, widths: Vec<usize>) {
+        self.column_widths = widths;
+    }
+
     /// Redirect output to a file
     pub fn set_output_file(&mut self, path: Option<String>) -> io::Result<()> {
         if let Some(p) = path {
@@ -140,7 +147,7 @@ impl CliState {
 colseparator: "{}"
 rowseparator: "\n"
        stats: off
-       width:
+       width: {}
     filename: {}"#,
             if self.echo { "on" } else { "off" },
             if self.show_headers { "on" } else { "off" },
@@ -152,6 +159,11 @@ rowseparator: "\n"
                 "stdout"
             },
             self.separator,
+            self.column_widths
+                .iter()
+                .map(|w| w.to_string())
+                .collect::<Vec<_>>()
+                .join(" "),
             self.database_path.display()
         )
     }

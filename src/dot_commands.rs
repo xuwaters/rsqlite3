@@ -74,6 +74,12 @@ pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result
         ".echo" => {
             cmd_echo(state, parts.get(1).copied())?;
         }
+        ".width" => {
+            cmd_width(state, &parts[1..])?;
+        }
+        ".bail" => {
+            cmd_bail(state, parts.get(1).copied())?;
+        }
 
         _ => {
             return Err(anyhow!(
@@ -107,6 +113,7 @@ fn print_help(state: &mut CliState) -> Result<()> {
 .show                  Show the current values for various settings
 .tables ?PATTERN?      List names of tables matching PATTERN
 .timer on|off          Turn SQL timer on or off
+.width NUM1 NUM2 ...   Set column widths for "column" mode
 "#;
 
     state.write_output(help_text.trim())?;
@@ -369,6 +376,36 @@ fn cmd_echo(state: &mut CliState, value: Option<&str>) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn cmd_width(state: &mut CliState, args: &[&str]) -> Result<()> {
+    if args.is_empty() {
+        return Err(anyhow!("Usage: .width NUM1 NUM2 ..."));
+    }
+
+    let mut widths = Vec::new();
+    for arg in args {
+        let w = arg.parse::<usize>().context("Invalid width")?;
+        widths.push(w);
+    }
+    state.set_column_widths(widths);
+    Ok(())
+}
+
+fn cmd_bail(state: &mut CliState, value: Option<&str>) -> Result<()> {
+    match value {
+        Some(v) => {
+            if let Some(b) = parse_bool_arg(v) {
+                state.set_bail(b);
+            } else {
+                return Err(anyhow!("Usage: .bail on|off (got: {})", v));
+            }
+        }
+        None => {
+            state.write_output(&format!("bail: {}", if state.bail { "on" } else { "off" }))?;
+        }
+    }
     Ok(())
 }
 

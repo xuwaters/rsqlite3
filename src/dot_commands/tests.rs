@@ -414,3 +414,58 @@ fn test_execute_read_missing_arg() {
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("Usage"));
 }
+
+// ===================
+// cmd_width tests
+// ===================
+
+#[test]
+fn test_cmd_width() {
+    let mut state = create_test_state();
+    let conn = create_test_db();
+
+    // Test setting valid widths
+    let result = execute(&conn, ".width 10 20 30", &mut state);
+    assert!(result.is_ok());
+    assert_eq!(state.column_widths, vec![10, 20, 30]);
+
+    // Test zero width
+    let result = execute(&conn, ".width 0 5", &mut state);
+    assert!(result.is_ok());
+    assert_eq!(state.column_widths, vec![0, 5]);
+
+    // Test invalid width
+    let result = execute(&conn, ".width abc", &mut state);
+    assert!(result.is_err());
+
+    // Test empty
+    let result = execute(&conn, ".width", &mut state);
+    assert!(result.is_err());
+}
+
+// ===================
+// cmd_bail tests
+// ===================
+
+#[test]
+fn test_cmd_bail() {
+    let mut state = create_test_state();
+    let conn = create_test_db();
+
+    // Default is off
+    assert!(!state.bail);
+
+    // Turn on
+    let result = execute(&conn, ".bail on", &mut state);
+    assert!(result.is_ok());
+    assert!(state.bail);
+
+    // Turn off
+    let result = execute(&conn, ".bail off", &mut state);
+    assert!(result.is_ok());
+    assert!(!state.bail);
+
+    // Invalid
+    let result = execute(&conn, ".bail invalid", &mut state);
+    assert!(result.is_err());
+}
