@@ -1,6 +1,7 @@
+use anyhow::Result;
+
 use crate::cli_state::{CliState, OutputMode};
 use crate::db::QueryResult;
-use anyhow::Result;
 
 /// Format a query result according to the current output mode
 pub fn format_result(result: &QueryResult, state: &CliState) -> Result<String> {

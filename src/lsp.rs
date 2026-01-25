@@ -21,7 +21,11 @@
 //! let hover = lsp.hover("SELECT id FROM users", Position { line: 0, character: 16 });
 //! ```
 
+use std::collections::HashMap;
+
 use rusqlite::Connection;
+use sqlparser::dialect::SQLiteDialect;
+use sqlparser::tokenizer::{Token, Tokenizer};
 
 // ============================================================================
 // LSP Types
@@ -68,10 +72,11 @@ impl Range {
 /// The kind of a completion item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionItemKind {
-    Keyword,
     Table,
     Column,
     Function,
+    Type,
+    Keyword,
 }
 
 /// A completion item represents a text suggestion.
@@ -90,6 +95,15 @@ pub struct CompletionItem {
 }
 
 impl CompletionItem {
+    pub fn type_(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            kind: CompletionItemKind::Type,
+            detail: Some("type".to_string()),
+            documentation: None,
+            insert_text: None,
+        }
+    }
     pub fn keyword(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
@@ -193,6 +207,10 @@ enum SqlContext {
     TableContext,
     /// After SELECT, WHERE, SET - suggest columns
     ColumnContext,
+    /// After INSERT - suggest INTO
+    InsertContext,
+    /// Expecting a type (e.g. after column name in CREATE TABLE)
+    TypeContext,
     /// Default context - suggest keywords and tables
     Default,
 }
@@ -280,16 +298,86 @@ impl SqlLspService {
     /// Get SQL keywords.
     fn get_sql_keywords() -> Vec<&'static str> {
         vec![
-            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
-            "CREATE", "TABLE", "DROP", "ALTER", "INDEX", "ON", "PRIMARY", "KEY", "FOREIGN",
-            "REFERENCES", "UNIQUE", "NOT", "NULL", "DEFAULT", "CHECK", "AS", "JOIN", "INNER",
-            "LEFT", "RIGHT", "OUTER", "CROSS", "GROUP", "BY", "HAVING", "ORDER", "LIMIT",
-            "OFFSET", "UNION", "ALL", "DISTINCT", "AND", "OR", "IN", "BETWEEN", "LIKE", "GLOB",
-            "CASE", "WHEN", "THEN", "ELSE", "END", "EXISTS", "PRAGMA", "BEGIN", "COMMIT",
-            "ROLLBACK", "TRANSACTION", "SAVEPOINT", "RELEASE", "ATTACH", "DETACH", "DATABASE",
-            "TEMPORARY", "TEMP", "VIEW", "TRIGGER", "IF", "AUTOINCREMENT", "EXPLAIN", "ASC",
-            "DESC", "COLLATE", "NOCASE", "BINARY", "RTRIM", "ESCAPE", "ISNULL", "NOTNULL",
-            "TRUE", "FALSE",
+            "SELECT",
+            "FROM",
+            "WHERE",
+            "INSERT",
+            "INTO",
+            "VALUES",
+            "UPDATE",
+            "SET",
+            "DELETE",
+            "CREATE",
+            "TABLE",
+            "DROP",
+            "ALTER",
+            "INDEX",
+            "ON",
+            "PRIMARY",
+            "KEY",
+            "FOREIGN",
+            "REFERENCES",
+            "UNIQUE",
+            "NOT",
+            "NULL",
+            "DEFAULT",
+            "CHECK",
+            "AS",
+            "JOIN",
+            "INNER",
+            "LEFT",
+            "RIGHT",
+            "OUTER",
+            "CROSS",
+            "GROUP",
+            "BY",
+            "HAVING",
+            "ORDER",
+            "LIMIT",
+            "OFFSET",
+            "UNION",
+            "ALL",
+            "DISTINCT",
+            "AND",
+            "OR",
+            "IN",
+            "BETWEEN",
+            "LIKE",
+            "GLOB",
+            "CASE",
+            "WHEN",
+            "THEN",
+            "ELSE",
+            "END",
+            "EXISTS",
+            "PRAGMA",
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK",
+            "TRANSACTION",
+            "SAVEPOINT",
+            "RELEASE",
+            "ATTACH",
+            "DETACH",
+            "DATABASE",
+            "TEMPORARY",
+            "TEMP",
+            "VIEW",
+            "TRIGGER",
+            "IF",
+            "AUTOINCREMENT",
+            "EXPLAIN",
+            "ASC",
+            "DESC",
+            "COLLATE",
+            "NOCASE",
+            "BINARY",
+            "RTRIM",
+            "ESCAPE",
+            "ISNULL",
+            "NOTNULL",
+            "TRUE",
+            "FALSE",
         ]
     }
 
@@ -328,40 +416,225 @@ impl SqlLspService {
             ("CAST", "CAST(expr AS type) - Type conversion"),
             ("GLOB", "GLOB(pattern, str) - Unix glob matching"),
             ("LIKE", "LIKE(pattern, str) - SQL pattern matching"),
-            ("GROUP_CONCAT", "GROUP_CONCAT(expr, sep) - Concatenate group"),
+            (
+                "GROUP_CONCAT",
+                "GROUP_CONCAT(expr, sep) - Concatenate group",
+            ),
             ("TOTAL", "TOTAL(expr) - Sum as float"),
             ("JSON", "JSON(value) - Parse JSON"),
-            ("JSON_EXTRACT", "JSON_EXTRACT(json, path) - Extract from JSON"),
+            (
+                "JSON_EXTRACT",
+                "JSON_EXTRACT(json, path) - Extract from JSON",
+            ),
             ("JSON_ARRAY", "JSON_ARRAY(...) - Create JSON array"),
             ("JSON_OBJECT", "JSON_OBJECT(...) - Create JSON object"),
+        ]
+    }
+
+    /// Get SQL types.
+    fn get_sql_types() -> Vec<&'static str> {
+        vec![
+            "TEXT", "INTEGER", "REAL", "BLOB", "NUMERIC", "VARCHAR", "CHAR", "BOOLEAN", "DATETIME",
+            "DATE", "TIME", "FLOAT", "DOUBLE", "INT", "BIGINT", "SMALLINT", "TINYINT",
         ]
     }
 
     /// Detect SQL context based on text before cursor.
     fn detect_context(&self, text: &str, offset: usize) -> SqlContext {
         let before_cursor = &text[..offset.min(text.len())];
-        let words: Vec<&str> = before_cursor.split_whitespace().collect();
 
-        if words.len() < 2 {
+        // Tokenize the input
+        let dialect = SQLiteDialect {};
+        let mut tokenizer = Tokenizer::new(&dialect, before_cursor);
+        // We want to process incomplete SQL, so we just try to get whatever tokens we can
+        let tokens = tokenizer.tokenize().unwrap_or_default();
+
+        if tokens.is_empty() {
             return SqlContext::Default;
         }
 
-        let prev_word = words[words.len() - 2].to_uppercase();
+        // Helper to get previous non-whitespace token
+        let get_prev_token = |idx: usize| -> Option<&Token> {
+            let mut i = idx;
+            while i > 0 {
+                i -= 1;
+                let token = &tokens[i];
+                if !matches!(token, Token::Whitespace(_)) {
+                    return Some(token);
+                }
+            }
+            None
+        };
 
-        // After FROM, JOIN, UPDATE, INTO, TABLE - suggest tables
-        if matches!(
-            prev_word.as_str(),
-            "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE"
-        ) {
-            return SqlContext::TableContext;
+        let last_idx = tokens.len();
+        let last_token = get_prev_token(last_idx);
+
+        if let Some(token) = last_token {
+            match token {
+                Token::Word(w) => {
+                    let kw = w.value.to_uppercase();
+                    match kw.as_str() {
+                        "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE" => {
+                            return SqlContext::TableContext
+                        }
+                        "SELECT" | "WHERE" | "SET" | "ON" | "BY" | "HAVING" => {
+                            return SqlContext::ColumnContext
+                        }
+                        "INSERT" => return SqlContext::InsertContext,
+                        "AND" | "OR" => return SqlContext::ColumnContext,
+                        _ => {}
+                    }
+                }
+                Token::Comma => {
+                    // Check what we are in a list of
+                    // Scan backwards to find the start of the clause
+                    let mut i = last_idx - 1; // Start before the comma (which is at last_idx-1 effectively if ignored whitespace, wait logic)
+                                              // Actually get_prev_token(last_idx) returns the last meaningful token.
+                                              // If that token is a comma, we want to see what came before.
+
+                    // Simple heuristic: search backwards for keywords
+                    while i > 0 {
+                        i -= 1;
+                        match &tokens[i] {
+                            Token::Word(w) => {
+                                let kw = w.value.to_uppercase();
+                                match kw.as_str() {
+                                    "SELECT" | "WHERE" | "GROUP" | "ORDER" => {
+                                        return SqlContext::ColumnContext
+                                    }
+                                    "FROM" | "UPDATE" => return SqlContext::TableContext,
+                                    "VALUES" => return SqlContext::Default, // Values list
+                                    _ => {}
+                                }
+                            }
+                            Token::LParen => {
+                                // Might be CREATE TABLE (..
+                                // Check token before LParen
+                                if let Some(t_prev) = get_prev_token(i) {
+                                    if let Token::Word(w_prev) = t_prev {
+                                        // table_name (
+                                        // check before table_name
+                                        // ... this is getting complicated for simple reverse scan.
+                                        // Let's stick to simple heuristics for now.
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Token::LParen => {
+                    // Check if we are in CREATE TABLE
+                    // Backwards: LParen -> TableName -> TABLE -> CREATE
+                    // Or: LParen -> VALUES -> ...
+                    // Or: FunctionName -> LParen
+
+                    if let Some(prev) = get_prev_token(last_idx - 1) { // last_idx is out of bounds, so last meaningful is < last_idx.
+                         // Logic of get_prev_token is: searches < idx.
+                         // If tokens.len() is 10. last valid index is 9.
+                         // If last meaningful was at 9 (LParen).
+                         // We want to search < 9.
+
+                        // We need the index of the last token found.
+                        // Let's refactor to iterate tokens in reverse order with indices.
+                    }
+                }
+                _ => {}
+            }
         }
 
-        // After SELECT, WHERE, SET, ON - suggest columns
-        if matches!(prev_word.as_str(), "SELECT" | "WHERE" | "SET" | "ON") {
-            return SqlContext::ColumnContext;
+        // Full reverse scan state machine
+        let mut tokens_rev = tokens
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, t)| !matches!(t, Token::Whitespace(_)));
+
+        while let Some((idx, last)) = tokens_rev.next() {
+            match last {
+                Token::Word(w) => {
+                    let kw = w.value.to_uppercase();
+                    match kw.as_str() {
+                        "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE" => {
+                            return SqlContext::TableContext
+                        }
+                        "SELECT" | "WHERE" | "SET" | "ON" | "BY" | "HAVING" => {
+                            return SqlContext::ColumnContext
+                        }
+                        "AND" | "OR" => return SqlContext::ColumnContext,
+                        "CREATE" => return SqlContext::Default,
+                        _ => {
+                            // Check if we are inside CREATE TABLE for column type suggestions
+                            if self.is_inside_create_table(&tokens, idx) {
+                                return SqlContext::TypeContext;
+                            }
+                        }
+                    }
+                }
+                Token::LParen => {
+                    // Check if inside CREATE TABLE (e.g. at start of column definition)
+                    if self.is_inside_create_table(&tokens, idx) {
+                        // Could be start of column def, but usually we wait for name.
+                        // However, we might fallback to default.
+                    }
+                }
+                _ => {}
+            }
         }
 
         SqlContext::Default
+    }
+
+    // Helper to check if we are inside a CREATE TABLE statement
+    fn is_inside_create_table(&self, tokens: &[Token], current_idx: usize) -> bool {
+        let mut last_create_table_idx = None;
+        for i in 0..current_idx {
+            if let Token::Word(w) = &tokens[i] {
+                if w.value.to_ascii_uppercase() == "CREATE" {
+                    // Check if next non-whitespace is TABLE
+                    let mut j = i + 1;
+                    while j < current_idx {
+                        match &tokens[j] {
+                            Token::Whitespace(_) => {
+                                j += 1;
+                                continue;
+                            }
+                            Token::Word(w2) => {
+                                if w2.value.to_ascii_uppercase() == "TABLE" {
+                                    last_create_table_idx = Some(j); // index of TABLE
+                                }
+                                break;
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(start_idx) = last_create_table_idx {
+            let mut depth = 0;
+            let mut open_found = false;
+            let end_check = std::cmp::min(current_idx + 1, tokens.len());
+            for i in start_idx + 1..end_check {
+                let t = &tokens[i];
+                match t {
+                    Token::LParen => {
+                        depth += 1;
+                        open_found = true;
+                    }
+                    Token::RParen => {
+                        if depth > 0 {
+                            depth -= 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return open_found && depth == 1;
+        }
+
+        false
     }
 
     /// Get the word at the given offset.
@@ -406,11 +679,147 @@ impl SqlLspService {
         offset.min(text.len())
     }
 
+    /// Extract tables and their aliases from the SQL text.
+    /// Returns a map of alias -> table_name.
+    /// Also includes table_name -> table_name.
+    fn extract_tables_aliases(&self, text: &str) -> HashMap<String, String> {
+        let mut aliases = HashMap::new();
+        let dialect = SQLiteDialect {};
+        let mut tokenizer = Tokenizer::new(&dialect, text);
+        let tokens = tokenizer.tokenize().unwrap_or_default();
+
+        let mut i = 0;
+        while i < tokens.len() {
+            match &tokens[i] {
+                Token::Word(w) => {
+                    let kw = w.value.to_uppercase();
+                    if kw == "FROM" || kw == "JOIN" {
+                        // Skip whitespace to find table name
+                        let mut j = i + 1;
+                        while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
+                            j += 1;
+                        }
+
+                        if j < tokens.len() {
+                            if let Token::Word(table_w) = &tokens[j] {
+                                let table_name = table_w.value.clone();
+
+                                aliases.insert(table_name.clone(), table_name.clone());
+
+                                // Check for alias
+                                // Skip whitespace
+                                let mut k = j + 1;
+                                while k < tokens.len() && matches!(tokens[k], Token::Whitespace(_))
+                                {
+                                    k += 1;
+                                }
+
+                                let mut alias = None;
+                                if k < tokens.len() {
+                                    match &tokens[k] {
+                                        Token::Word(w2) => {
+                                            if w2.value.to_uppercase() == "AS" {
+                                                // Skip whitespace
+                                                let mut l = k + 1;
+                                                while l < tokens.len()
+                                                    && matches!(tokens[l], Token::Whitespace(_))
+                                                {
+                                                    l += 1;
+                                                }
+                                                if l < tokens.len() {
+                                                    if let Token::Word(w3) = &tokens[l] {
+                                                        alias = Some(w3.value.clone());
+                                                    }
+                                                }
+                                            } else {
+                                                // Implicit alias?
+                                                // Exclude keywords like WHERE, JOIN, ON, ORDER, GROUP, LIMIT
+                                                let next_kw = w2.value.to_uppercase();
+                                                if ![
+                                                    "WHERE", "JOIN", "INNER", "LEFT", "RIGHT",
+                                                    "FULL", "CROSS", "ON", "ORDER", "GROUP",
+                                                    "LIMIT", "HAVING", "SET", "ASC", "DESC", "AND",
+                                                    "OR",
+                                                ]
+                                                .contains(&next_kw.as_str())
+                                                {
+                                                    alias = Some(w2.value.clone());
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+
+                                if let Some(a) = alias {
+                                    aliases.insert(a, table_name);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+
+        aliases
+    }
+
     /// Get completions at the given position.
     pub fn completion(&self, text: &str, pos: Position) -> Vec<CompletionItem> {
         let offset = self.position_to_offset(text, pos);
-        let (_, prefix) = self.get_word_at_offset(text, offset);
+        let (word_start, prefix) = self.get_word_at_offset(text, offset);
         let prefix_lower = prefix.to_lowercase();
+
+        // Check for dot completion
+        let mut qualifier: Option<String> = None;
+        if word_start > 0 {
+            let bytes = text.as_bytes();
+            // Check if character before word is a dot
+            let mut check_idx = word_start - 1;
+            // Skip potential whitespace between dot and word (e.g. "table . column") - though unusual for SQL completion usually
+            while check_idx > 0 && bytes[check_idx].is_ascii_whitespace() {
+                check_idx -= 1;
+            }
+
+            if bytes[check_idx] == b'.' {
+                // Get the word before the dot
+                let (_, q_word) = self.get_word_at_offset(text, check_idx);
+                if !q_word.is_empty() {
+                    qualifier = Some(q_word.to_string());
+                }
+            }
+        }
+
+        // If we have a qualifier, we prioritize looking up that table/alias
+        if let Some(qual_name) = qualifier {
+            let aliases = self.extract_tables_aliases(text);
+
+            // Resolve alias to table name
+            // If strictly resolving, we only look for the table.
+            // If the qualifier matches a table name directly, use it.
+            // If it matches an alias, use the mapped table.
+            let table_name = aliases.get(&qual_name).cloned().or_else(|| {
+                // If not found in aliases scan, maybe it IS a table name that is cached but not in FROM clause (less likely valid SQL but good for completion)
+                if self.cached_tables.iter().any(|t| t == &qual_name) {
+                    Some(qual_name.clone())
+                } else {
+                    None
+                }
+            });
+
+            if let Some(table) = table_name {
+                let mut items = Vec::new();
+                // Suggest columns for this table
+                for col in &self.cached_columns {
+                    if col.table == table && col.name.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::column(&col.name, &col.table, &col.type_));
+                    }
+                }
+                return items;
+            }
+        }
 
         let context = self.detect_context(text, offset);
 
@@ -424,11 +833,40 @@ impl SqlLspService {
                         items.push(CompletionItem::table(table.clone()));
                     }
                 }
+
+                // Suggest keywords that follow a table name
+                // Common after FROM/JOIN: WHERE, JOIN, ON, GROUP, ORDER, LIMIT, HAVING
+                // Common after UPDATE: SET
+                // Common after INTO: VALUES, SELECT
+                for kw in [
+                    "WHERE", "JOIN", "ON", "GROUP", "ORDER", "LIMIT", "HAVING", "INNER", "LEFT",
+                    "RIGHT", "OUTER", "CROSS", "AS", "SET", "VALUES", "SELECT",
+                ] {
+                    if kw.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::keyword(kw));
+                    }
+                }
+            }
+            SqlContext::InsertContext => {
+                // Suggest INTO
+                if "into".starts_with(&prefix_lower) {
+                    items.push(CompletionItem::keyword("INTO"));
+                }
             }
             SqlContext::ColumnContext => {
+                // Extract aliases to prioritize columns from tables in context
+                let aliases = self.extract_tables_aliases(text);
+                let relevant_tables: Vec<String> = aliases.values().cloned().collect();
+
                 // Suggest columns (deduplicated by name)
                 let mut seen_columns = std::collections::HashSet::new();
+
+                // First pass: columns from relevant tables (in FROM/JOIN)
                 for col in &self.cached_columns {
+                    if !relevant_tables.is_empty() && !relevant_tables.contains(&col.table) {
+                        continue;
+                    }
+
                     if col.name.to_lowercase().starts_with(&prefix_lower)
                         && !seen_columns.contains(&col.name)
                     {
@@ -437,10 +875,58 @@ impl SqlLspService {
                     }
                 }
 
+                // Second pass: if we have few results or no relevant tables found, suggest all
+                if items.is_empty() || relevant_tables.is_empty() {
+                    for col in &self.cached_columns {
+                        // Skip if already added
+                        if seen_columns.contains(&col.name) {
+                            continue;
+                        }
+
+                        if col.name.to_lowercase().starts_with(&prefix_lower) {
+                            seen_columns.insert(col.name.clone());
+                            items.push(CompletionItem::column(&col.name, &col.table, &col.type_));
+                        }
+                    }
+                }
+
                 // Also suggest aggregate functions
                 for (func, desc) in Self::get_sql_functions() {
                     if func.to_lowercase().starts_with(&prefix_lower) {
                         items.push(CompletionItem::function(func, Some(desc)));
+                    }
+                }
+
+                // Also suggest aliases themselves if they match
+                for (alias, _) in &aliases {
+                    if alias.to_lowercase().starts_with(&prefix_lower) {
+                        // Suggest alias as a "Table" kind or maybe new kind? Table is fine.
+                        items.push(CompletionItem::table(alias.clone()));
+                    }
+                }
+            }
+            SqlContext::TypeContext => {
+                // Suggest types
+                for type_ in Self::get_sql_types() {
+                    if type_.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::type_(type_));
+                    }
+                }
+
+                // Also suggest keywords like PRIMARY, NULL, etc.
+                for kw in [
+                    "PRIMARY",
+                    "KEY",
+                    "NOT",
+                    "NULL",
+                    "DEFAULT",
+                    "REFERENCES",
+                    "UNIQUE",
+                    "CHECK",
+                    "AUTOINCREMENT",
+                ] {
+                    if kw.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::keyword(kw));
                     }
                 }
             }
@@ -483,7 +969,11 @@ impl SqlLspService {
         let word_lower = word.to_lowercase();
 
         // Check if it's a table name
-        if let Some(table) = self.cached_tables.iter().find(|t| t.to_lowercase() == word_lower) {
+        if let Some(table) = self
+            .cached_tables
+            .iter()
+            .find(|t| t.to_lowercase() == word_lower)
+        {
             let columns: Vec<&ColumnInfo> = self
                 .cached_columns
                 .iter()
@@ -676,7 +1166,11 @@ impl SqlLspService {
         let word_lower = word.to_lowercase();
 
         // Check if it's a table name
-        if let Some(table) = self.cached_tables.iter().find(|t| t.to_lowercase() == word_lower) {
+        if let Some(table) = self
+            .cached_tables
+            .iter()
+            .find(|t| t.to_lowercase() == word_lower)
+        {
             let create_sql = self
                 .cached_create_sqls
                 .iter()

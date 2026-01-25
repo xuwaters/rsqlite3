@@ -1,6 +1,8 @@
-use super::*;
-use rusqlite::Connection;
 use std::fs;
+
+use rusqlite::Connection;
+
+use super::*;
 
 #[test]
 fn test_csv_export() {

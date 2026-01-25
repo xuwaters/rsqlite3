@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use rusqlite::Connection;
 use rustyline::completion::{Completer, Pair};
 use rustyline::highlight::Highlighter;
@@ -5,7 +7,6 @@ use rustyline::hint::Hinter;
 use rustyline::validate::Validator;
 use rustyline::Result as RustylineResult;
 use rustyline::{Context, Helper};
-use std::borrow::Cow;
 
 use crate::lsp::{Position, SqlLspService};
 use crate::sql_highlight::SqlHighlighter;

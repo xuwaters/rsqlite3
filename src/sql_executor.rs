@@ -1,6 +1,7 @@
-use rusqlite::Connection;
-use anyhow::Result;
 use std::time::Instant;
+
+use anyhow::Result;
+use rusqlite::Connection;
 
 use crate::cli_state::CliState;
 use crate::db;

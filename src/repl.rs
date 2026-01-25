@@ -1,10 +1,11 @@
-use rusqlite::Connection;
-use rustyline::error::ReadlineError;
-use rustyline::Editor;
-use rustyline::config::Builder as ConfigBuilder;
-use rustyline::history::DefaultHistory;
 use std::path::PathBuf;
+
 use anyhow::{Context, Result};
+use rusqlite::Connection;
+use rustyline::config::Builder as ConfigBuilder;
+use rustyline::error::ReadlineError;
+use rustyline::history::DefaultHistory;
+use rustyline::Editor;
 
 use crate::cli_state::CliState;
 use crate::completion::SqlCompleter;
@@ -30,9 +31,7 @@ impl Repl {
         let _ = completer.refresh_cache(); // Initial cache refresh
 
         // Configure editor with completion
-        let config = ConfigBuilder::new()
-            .auto_add_history(true)
-            .build();
+        let config = ConfigBuilder::new().auto_add_history(true).build();
 
         let mut editor = Editor::with_config(config)?;
         editor.set_helper(Some(completer));

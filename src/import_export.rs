@@ -1,9 +1,10 @@
-use csv::Writer as CsvWriter;
-use rusqlite::{Connection, Result};
-use serde_json::json;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+
+use csv::Writer as CsvWriter;
+use rusqlite::{Connection, Result};
+use serde_json::json;
 
 #[derive(Debug, Clone)]
 pub enum ExportFormat {

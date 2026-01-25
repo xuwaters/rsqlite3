@@ -1,5 +1,5 @@
-use rusqlite::Connection;
 use anyhow::{anyhow, Context, Result};
+use rusqlite::Connection;
 
 use crate::cli_state::{CliState, OutputMode};
 use crate::db;
@@ -76,7 +76,10 @@ pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result
         }
 
         _ => {
-            return Err(anyhow!("Unknown command: {}. Enter \".help\" for help", parts[0]));
+            return Err(anyhow!(
+                "Unknown command: {}. Enter \".help\" for help",
+                parts[0]
+            ));
         }
     }
 
@@ -153,7 +156,8 @@ fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> R
                 WHEN 'view' THEN 2 \
                 WHEN 'index' THEN 3 \
                 WHEN 'trigger' THEN 4 \
-             END, name".to_string()
+             END, name"
+            .to_string()
     } else {
         // Show schema for all objects
         "SELECT sql FROM sqlite_master \
@@ -163,7 +167,8 @@ fn cmd_schema(conn: &Connection, state: &mut CliState, table: Option<&str>) -> R
             WHEN 'view' THEN 2 \
             WHEN 'index' THEN 3 \
             WHEN 'trigger' THEN 4 \
-         END, name".to_string()
+         END, name"
+            .to_string()
     };
 
     let mut stmt = conn.prepare(&sql)?;
@@ -199,7 +204,10 @@ fn cmd_mode(state: &mut CliState, mode: Option<&str>) -> Result<()> {
             ));
         }
     } else {
-        state.write_output(&format!("current output mode: {}", state.output_mode.as_str()))?;
+        state.write_output(&format!(
+            "current output mode: {}",
+            state.output_mode.as_str()
+        ))?;
     }
 
     Ok(())
@@ -217,7 +225,10 @@ fn cmd_headers(state: &mut CliState, value: Option<&str>) -> Result<()> {
             return Err(anyhow!("Usage: .headers on|off (got: {})", v));
         }
         None => {
-            state.write_output(&format!("headers: {}", if state.show_headers { "on" } else { "off" }))?;
+            state.write_output(&format!(
+                "headers: {}",
+                if state.show_headers { "on" } else { "off" }
+            ))?;
         }
     }
 
@@ -255,8 +266,8 @@ fn cmd_output(state: &mut CliState, file: Option<&str>) -> Result<()> {
 fn cmd_read(conn: &Connection, state: &mut CliState, file: &str) -> Result<()> {
     use std::fs;
 
-    let content = fs::read_to_string(file)
-        .with_context(|| format!("Failed to read file: {}", file))?;
+    let content =
+        fs::read_to_string(file).with_context(|| format!("Failed to read file: {}", file))?;
 
     // Execute each statement in the file
     // Split by semicolons and execute
@@ -280,7 +291,9 @@ fn cmd_databases(conn: &Connection, state: &mut CliState) -> Result<()> {
 
     let mut output = String::new();
     output.push_str("seq  name             file\n");
-    output.push_str("---  ---------------  --------------------------------------------------------\n");
+    output.push_str(
+        "---  ---------------  --------------------------------------------------------\n",
+    );
 
     while let Some(row) = rows.next()? {
         let seq: i64 = row.get(0)?;

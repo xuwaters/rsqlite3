@@ -9,14 +9,14 @@ mod repl;
 mod sql_executor;
 mod sql_highlight;
 
-use anyhow::{Context, Result};
-use clap::Parser;
-use rusqlite::Connection;
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process;
 
+use anyhow::{Context, Result};
+use clap::Parser;
 use cli_state::CliState;
+use rusqlite::Connection;
 
 #[derive(Parser, Debug)]
 #[command(

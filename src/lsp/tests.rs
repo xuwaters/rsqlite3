@@ -6,17 +6,75 @@ use super::*;
 
 fn create_test_service() -> SqlLspService {
     SqlLspService::with_cache(
-        vec!["users".to_string(), "orders".to_string(), "products".to_string()],
         vec![
-            ("users".to_string(), "id".to_string(), "INTEGER".to_string(), true, false),
-            ("users".to_string(), "name".to_string(), "TEXT".to_string(), false, false),
-            ("users".to_string(), "email".to_string(), "TEXT".to_string(), false, true),
-            ("orders".to_string(), "id".to_string(), "INTEGER".to_string(), true, false),
-            ("orders".to_string(), "user_id".to_string(), "INTEGER".to_string(), false, false),
-            ("orders".to_string(), "total".to_string(), "REAL".to_string(), false, true),
-            ("products".to_string(), "id".to_string(), "INTEGER".to_string(), true, false),
-            ("products".to_string(), "name".to_string(), "TEXT".to_string(), false, false),
-            ("products".to_string(), "price".to_string(), "REAL".to_string(), false, true),
+            "users".to_string(),
+            "orders".to_string(),
+            "products".to_string(),
+        ],
+        vec![
+            (
+                "users".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "users".to_string(),
+                "name".to_string(),
+                "TEXT".to_string(),
+                false,
+                false,
+            ),
+            (
+                "users".to_string(),
+                "email".to_string(),
+                "TEXT".to_string(),
+                false,
+                true,
+            ),
+            (
+                "orders".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "orders".to_string(),
+                "user_id".to_string(),
+                "INTEGER".to_string(),
+                false,
+                false,
+            ),
+            (
+                "orders".to_string(),
+                "total".to_string(),
+                "REAL".to_string(),
+                false,
+                true,
+            ),
+            (
+                "products".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "products".to_string(),
+                "name".to_string(),
+                "TEXT".to_string(),
+                false,
+                false,
+            ),
+            (
+                "products".to_string(),
+                "price".to_string(),
+                "REAL".to_string(),
+                false,
+                true,
+            ),
         ],
     )
 }
@@ -26,11 +84,13 @@ fn create_test_db() -> rusqlite::Connection {
     conn.execute(
         "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)",
         [],
-    ).unwrap();
+    )
+    .unwrap();
     conn.execute(
         "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, total REAL)",
         [],
-    ).unwrap();
+    )
+    .unwrap();
     conn
 }
 
@@ -204,6 +264,79 @@ fn test_completion_after_join() {
     assert!(labels.contains(&"orders"));
 }
 
+#[test]
+fn test_extract_tables_aliases() {
+    let service = create_test_service();
+
+    // Simple FROM
+    let aliases = service.extract_tables_aliases("SELECT * FROM users");
+    assert!(aliases.contains_key("users"));
+
+    // Alias with AS
+    let aliases = service.extract_tables_aliases("SELECT * FROM users AS u");
+    assert_eq!(aliases.get("u"), Some(&"users".to_string()));
+
+    // Alias without AS
+    let aliases = service.extract_tables_aliases("SELECT * FROM users u");
+    assert_eq!(aliases.get("u"), Some(&"users".to_string()));
+
+    // Multiple tables
+    let aliases =
+        service.extract_tables_aliases("SELECT * FROM users u JOIN orders o ON u.id = o.user_id");
+    assert_eq!(aliases.get("u"), Some(&"users".to_string()));
+    assert_eq!(aliases.get("o"), Some(&"orders".to_string()));
+}
+
+#[test]
+fn test_completion_dot_alias() {
+    let service = create_test_service();
+
+    // User types "u."
+    let completions = service.completion("SELECT u. FROM users u", Position::new(0, 9));
+
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    // Should contain users columns
+    assert!(labels.contains(&"name"));
+    assert!(labels.contains(&"email"));
+
+    // Should NOT contain orders columns (unless they share names, but 'total' is unique to orders in test data)
+    assert!(!labels.contains(&"total"));
+}
+
+#[test]
+fn test_completion_dot_table_name() {
+    let service = create_test_service();
+
+    // User types "users."
+    let completions = service.completion("SELECT users. FROM users", Position::new(0, 13));
+
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(labels.contains(&"name"));
+    assert!(!labels.contains(&"total"));
+}
+
+#[test]
+fn test_completion_context_filtered() {
+    let service = create_test_service();
+
+    // FROM users - should prioritize users columns
+    let completions = service.completion("SELECT n FROM users", Position::new(0, 8));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+
+    assert!(labels.contains(&"name")); // users.name
+
+    // If we have "SELECT t FROM orders", and type t
+    let completions = service.completion("SELECT t FROM orders", Position::new(0, 8));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+
+    assert!(labels.contains(&"total")); // orders.total
+                                        // Should not contain 'name' from users if strict, but our impl falls back or includes all if ambiguous.
+                                        // In our impl: if relevant_tables is not empty, we filter.
+                                        // "FROM orders" -> relevant_tables = ["orders"]
+                                        // "users" is not relevant. So "name" (from users) should be excluded.
+    assert!(!labels.contains(&"name"));
+}
+
 // ============================================================================
 // Hover Tests
 // ============================================================================
@@ -297,10 +430,7 @@ fn test_diagnostics_unknown_table() {
 fn test_diagnostics_multiple_statements() {
     let conn = create_test_db();
     let service = SqlLspService::new();
-    let diagnostics = service.diagnostics(
-        "SELECT * FROM users; SELEC * FROM orders",
-        &conn
-    );
+    let diagnostics = service.diagnostics("SELECT * FROM users; SELEC * FROM orders", &conn);
 
     // First statement is valid, second is invalid
     assert_eq!(diagnostics.len(), 1);
@@ -361,7 +491,7 @@ fn test_position_to_offset_multiline() {
 
     // Line 1, char 5 should be "users" start
     let offset = service.position_to_offset(text, Position::new(1, 5));
-    assert_eq!(&text[offset..offset+5], "users");
+    assert_eq!(&text[offset..offset + 5], "users");
 }
 
 #[test]
@@ -412,4 +542,39 @@ fn test_full_workflow() {
     // Test goto definition
     let location = service.goto_definition("SELECT * FROM users", Position::new(0, 16));
     assert!(location.is_some());
+}
+
+// ============================================================================
+// Regression Tests
+// ============================================================================
+
+#[test]
+fn test_repro_where_missing_after_table() {
+    let service = create_test_service();
+    // "select * from student wh"
+    // Cursor is at the end.
+    // We expect "WHERE" to be in the suggestions.
+    let completions = service.completion("select * from student wh", Position::new(0, 24));
+
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+
+    assert!(
+        labels.contains(&"WHERE"),
+        "WHERE should be suggested after 'select * from student wh'"
+    );
+}
+
+#[test]
+fn test_repro_insert_into_suggestion() {
+    let service = create_test_service();
+    // "INSERT "
+    let completions = service.completion("INSERT ", Position::new(0, 7));
+
+    // We want INTO to be the top suggestion, or at least present.
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+
+    assert!(
+        labels.contains(&"INTO"),
+        "INTO should be suggested after 'INSERT '"
+    );
 }

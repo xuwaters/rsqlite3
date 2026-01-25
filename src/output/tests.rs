@@ -1,5 +1,6 @@
-use super::*;
 use std::path::PathBuf;
+
+use super::*;
 
 /// Helper to create a test CliState with specific settings
 fn create_test_state(mode: OutputMode, headers: bool) -> CliState {
