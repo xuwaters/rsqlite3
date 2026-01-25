@@ -487,3 +487,31 @@ fn test_cmd_open() {
         _ => panic!("Expected ChangeDb result"),
     }
 }
+
+// ===================
+// output auto mode switch tests
+// ===================
+
+#[test]
+fn test_output_auto_mode_switch() {
+    let mut state = create_test_state();
+    // Default mode is Table
+    assert_eq!(state.output_mode, OutputMode::Table);
+
+    // Set output to .csv
+    let csv_path = "test_output.csv";
+    let msg = state.set_output_file(Some(csv_path.to_string())).unwrap();
+
+    assert!(msg.is_some());
+    assert!(msg.unwrap().contains("csv"));
+    assert_eq!(state.output_mode, OutputMode::Csv);
+    assert_eq!(state.saved_output_mode, Some(OutputMode::Table));
+
+    // Cleanup
+    std::fs::remove_file(csv_path).unwrap_or(());
+
+    // Reset to stdout
+    let _ = state.set_output_file(None).unwrap();
+    assert_eq!(state.output_mode, OutputMode::Table); // Restored
+    assert!(state.saved_output_mode.is_none());
+}

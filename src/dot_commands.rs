@@ -373,7 +373,9 @@ fn cmd_dump(conn: &Connection, state: &mut CliState, table: Option<&str>) -> Res
 }
 
 fn cmd_output(state: &mut CliState, file: Option<&str>) -> Result<()> {
-    state.set_output_file(file.map(|s| s.to_string()))?;
+    if let Some(msg) = state.set_output_file(file.map(|s| s.to_string()))? {
+        println!("{}", msg);
+    }
     Ok(())
 }
 

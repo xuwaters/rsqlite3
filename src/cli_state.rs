@@ -52,6 +52,8 @@ pub struct CliState {
     pub database_path: PathBuf,
     pub color_enabled: bool,
     pub column_widths: Vec<usize>,
+    // Store original mode when temporarily switched by .output
+    pub saved_output_mode: Option<OutputMode>,
 }
 
 impl CliState {
@@ -68,6 +70,7 @@ impl CliState {
             database_path,
             color_enabled: is_color_supported(),
             column_widths: Vec::new(),
+            saved_output_mode: None,
         }
     }
 
@@ -112,14 +115,52 @@ impl CliState {
     }
 
     /// Redirect output to a file
-    pub fn set_output_file(&mut self, path: Option<String>) -> io::Result<()> {
+    /// Returns an optional status message
+    pub fn set_output_file(&mut self, path: Option<String>) -> io::Result<Option<String>> {
         if let Some(p) = path {
-            let file = File::create(p)?;
+            let path_buf = PathBuf::from(&p);
+            let file = File::create(&p)?;
             self.output_file = Some(file);
+
+            // Guess mode from extension
+            let extension = path_buf
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_lowercase());
+            let new_mode = match extension.as_deref() {
+                Some("csv") => Some(OutputMode::Csv),
+                Some("json") => Some(OutputMode::Json),
+                Some("md") | Some("markdown") => Some(OutputMode::Markdown),
+                Some("html") => None, // Not supported yet
+                _ => None,
+            };
+
+            if let Some(mode) = new_mode {
+                if mode != self.output_mode {
+                    // Save current mode if not already saved
+                    if self.saved_output_mode.is_none() {
+                        self.saved_output_mode = Some(self.output_mode.clone());
+                    }
+                    self.output_mode = mode;
+                    return Ok(Some(format!(
+                        "Output mode temporarily set to '{}' based on file extension.",
+                        self.output_mode.as_str()
+                    )));
+                }
+            }
         } else {
             self.output_file = None;
+            // Restore saved mode
+            if let Some(original_mode) = self.saved_output_mode.take() {
+                self.output_mode = original_mode;
+                // Since we are back to stdout (usually), maybe we don't need to be noisy?
+                // But the requirement says "it should switch back".
+                // Implicitly, it's good to confirm.
+                // But .output stdout usually assumes silence.
+                // However, since we changed state implicitly, reverting implicitly is symmetrical.
+            }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Write to output (file or stdout)
