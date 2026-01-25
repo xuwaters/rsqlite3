@@ -4,12 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-ratatui = "0.29"
+ratatui = "0.30"
 crossterm = "0.28"
 rusqlite = "0.38"
 
 clap = { version = "4.5", features = ["derive"] }
-tui-textarea = "0.7.0"
+tui-textarea = { path = "crates/tui-textarea" }
 
 # Phase 3: Import/Export
 csv = "1.3"
