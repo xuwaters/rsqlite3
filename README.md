@@ -260,7 +260,7 @@ RUST_LOG=debug cargo run
 
 ## License
 
-MIT OR Apache-2.0
+MIT
 
 ## Contributing
 
@@ -268,7 +268,7 @@ Contributions are welcome! Please feel free to submit issues or pull requests.
 
 ## Acknowledgments
 
-It has been completely rewritten as a sqlite3 CLI replacement with enhanced features.
+This project was built with the assistance of **Claude Code** and **Gemini CLI**.
 
 Built with:
 - [rusqlite](https://github.com/rusqlite/rusqlite) - SQLite bindings for Rust
