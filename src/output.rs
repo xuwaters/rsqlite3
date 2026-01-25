@@ -11,6 +11,7 @@ pub fn format_result(result: &QueryResult, state: &CliState) -> Result<String> {
         OutputMode::Column => format_column(result, state),
         OutputMode::Line => format_line(result, state),
         OutputMode::Json => format_json(result, state),
+        OutputMode::Jsonl => format_jsonl(result, state),
         OutputMode::Table => format_table(result, state),
         OutputMode::Markdown => format_markdown(result, state),
     }
@@ -211,6 +212,35 @@ fn format_json(result: &QueryResult, state: &CliState) -> Result<String> {
 
     let json = serde_json::to_string_pretty(&rows)?;
     Ok(json)
+}
+
+/// Format as JSON Lines (one JSON object per line)
+fn format_jsonl(result: &QueryResult, state: &CliState) -> Result<String> {
+    use serde_json::json;
+
+    let mut output = String::new();
+    let null_val = &state.null_value;
+
+    for row in &result.rows {
+        let mut obj = serde_json::Map::new();
+        for (col, cell) in result.columns.iter().zip(row.iter()) {
+            let val = if cell == "NULL" {
+                if null_val.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    json!(null_val)
+                }
+            } else {
+                json!(cell)
+            };
+            obj.insert(col.clone(), val);
+        }
+        let json_line = serde_json::to_string(&obj)?;
+        output.push_str(&json_line);
+        output.push('\n');
+    }
+
+    Ok(output.trim_end().to_string())
 }
 
 /// Format as table with box-drawing characters

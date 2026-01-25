@@ -299,6 +299,40 @@ fn test_format_json_empty() {
 }
 
 // ===================
+// format_jsonl tests
+// ===================
+
+#[test]
+fn test_format_jsonl_basic() {
+    let result = create_query_result(
+        vec!["id", "name"],
+        vec![vec!["1", "Alice"], vec!["2", "Bob"]],
+    );
+    let state = create_test_state(OutputMode::Jsonl, true);
+
+    let output = format_jsonl(&result, &state).unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 2);
+
+    let parsed1: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(parsed1["id"], "1");
+    assert_eq!(parsed1["name"], "Alice");
+
+    let parsed2: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(parsed2["id"], "2");
+    assert_eq!(parsed2["name"], "Bob");
+}
+
+#[test]
+fn test_format_jsonl_empty() {
+    let result = create_query_result(vec!["id", "name"], vec![]);
+    let state = create_test_state(OutputMode::Jsonl, true);
+
+    let output = format_jsonl(&result, &state).unwrap();
+    assert_eq!(output, "");
+}
+
+// ===================
 // format_markdown tests
 // ===================
 
@@ -410,4 +444,14 @@ fn test_format_result_dispatch_json() {
 
     let output = format_result(&result, &state).unwrap();
     assert!(output.contains("\"id\""));
+}
+
+#[test]
+fn test_format_result_dispatch_jsonl() {
+    let result = create_query_result(vec!["id"], vec![vec!["1"]]);
+    let state = create_test_state(OutputMode::Jsonl, true);
+
+    let output = format_result(&result, &state).unwrap();
+    assert!(output.contains("\"id\""));
+    assert!(!output.contains("[")); // JSONL shouldn't start with [
 }

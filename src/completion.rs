@@ -8,6 +8,7 @@ use rustyline::validate::Validator;
 use rustyline::Result as RustylineResult;
 use rustyline::{Context, Helper};
 
+use crate::cli_state::OutputMode;
 use crate::dot_commands::DotCommand;
 use crate::lsp::{Position, SqlLspService};
 use crate::sql_highlight::SqlHighlighter;
@@ -80,7 +81,7 @@ impl SqlCompleter {
 
     /// Get output mode names
     fn get_output_modes() -> Vec<&'static str> {
-        vec!["list", "csv", "column", "json", "line", "table", "markdown"]
+        OutputMode::all().iter().map(|m| m.as_str()).collect()
     }
 
     /// Get on/off options

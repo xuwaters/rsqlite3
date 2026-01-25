@@ -9,11 +9,25 @@ pub enum OutputMode {
     Column,
     Line,
     Json,
+    Jsonl,
     Table,
     Markdown,
 }
 
 impl OutputMode {
+    pub fn all() -> &'static [OutputMode] {
+        &[
+            OutputMode::List,
+            OutputMode::Csv,
+            OutputMode::Column,
+            OutputMode::Line,
+            OutputMode::Json,
+            OutputMode::Jsonl,
+            OutputMode::Table,
+            OutputMode::Markdown,
+        ]
+    }
+
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "list" => Some(OutputMode::List),
@@ -21,6 +35,7 @@ impl OutputMode {
             "column" | "columns" => Some(OutputMode::Column),
             "line" => Some(OutputMode::Line),
             "json" => Some(OutputMode::Json),
+            "jsonl" => Some(OutputMode::Jsonl),
             "table" | "box" => Some(OutputMode::Table),
             "markdown" | "md" => Some(OutputMode::Markdown),
             _ => None,
@@ -34,6 +49,7 @@ impl OutputMode {
             OutputMode::Column => "column",
             OutputMode::Line => "line",
             OutputMode::Json => "json",
+            OutputMode::Jsonl => "jsonl",
             OutputMode::Table => "table",
             OutputMode::Markdown => "markdown",
         }
@@ -130,6 +146,7 @@ impl CliState {
             let new_mode = match extension.as_deref() {
                 Some("csv") => Some(OutputMode::Csv),
                 Some("json") => Some(OutputMode::Json),
+                Some("jsonl") | Some("ndjson") => Some(OutputMode::Jsonl),
                 Some("md") | Some("markdown") => Some(OutputMode::Markdown),
                 Some("html") => None, // Not supported yet
                 _ => None,

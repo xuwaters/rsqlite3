@@ -207,7 +207,14 @@ pub fn execute(conn: &Connection, command: &str, state: &mut CliState) -> Result
 }
 
 fn print_help(state: &mut CliState) -> Result<()> {
-    let help_text = r#"
+    let modes = OutputMode::all()
+        .iter()
+        .map(|m| m.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let help_text = format!(
+        r#"
 .bail on|off           Stop after hitting an error.  Default OFF
 .databases             List names and files of attached databases
 .dump ?TABLE?          Render database content as SQL
@@ -217,7 +224,7 @@ fn print_help(state: &mut CliState) -> Result<()> {
 .help                  Show this message
 .import FILE TABLE     Import data from FILE into TABLE
 .mode MODE             Set output mode
-                       MODE is one of: csv, column, json, line, list, markdown, table
+                       MODE is one of: {modes}
 .nullvalue STRING      Use STRING in place of NULL values
 .open FILE             Close existing database and reopen FILE
 .output FILE           Send output to FILE (or stdout if FILE is omitted)
@@ -229,7 +236,8 @@ fn print_help(state: &mut CliState) -> Result<()> {
 .tables ?PATTERN?      List names of tables matching PATTERN
 .timer on|off          Turn SQL timer on or off
 .width NUM1 NUM2 ...   Set column widths for "column" mode
-"#;
+"#
+    );
 
     state.write_output(help_text.trim())?;
     Ok(())
@@ -315,9 +323,12 @@ fn cmd_mode(state: &mut CliState, mode: Option<&str>) -> Result<()> {
         if let Some(mode) = OutputMode::from_str(mode_str) {
             state.set_mode(mode);
         } else {
-            return Err(anyhow!(
-                "Error: mode should be one of: csv column json line list markdown table"
-            ));
+            let modes = OutputMode::all()
+                .iter()
+                .map(|m| m.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(anyhow!("Error: mode should be one of: {}", modes));
         }
     } else {
         state.write_output(&format!(
