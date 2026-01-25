@@ -590,7 +590,7 @@ impl SqlLspService {
         let mut last_create_table_idx = None;
         for i in 0..current_idx {
             if let Token::Word(w) = &tokens[i] {
-                if w.value.to_ascii_uppercase() == "CREATE" {
+                if w.value.eq_ignore_ascii_case("CREATE") {
                     // Check if next non-whitespace is TABLE
                     let mut j = i + 1;
                     while j < current_idx {
@@ -600,7 +600,7 @@ impl SqlLspService {
                                 continue;
                             }
                             Token::Word(w2) => {
-                                if w2.value.to_ascii_uppercase() == "TABLE" {
+                                if w2.value.eq_ignore_ascii_case("TABLE") {
                                     last_create_table_idx = Some(j); // index of TABLE
                                 }
                                 break;
@@ -616,8 +616,7 @@ impl SqlLspService {
             let mut depth = 0;
             let mut open_found = false;
             let end_check = std::cmp::min(current_idx + 1, tokens.len());
-            for i in start_idx + 1..end_check {
-                let t = &tokens[i];
+            for t in tokens.iter().take(end_check).skip(start_idx + 1) {
                 match t {
                     Token::LParen => {
                         depth += 1;
@@ -690,75 +689,67 @@ impl SqlLspService {
 
         let mut i = 0;
         while i < tokens.len() {
-            match &tokens[i] {
-                Token::Word(w) => {
-                    let kw = w.value.to_uppercase();
-                    if kw == "FROM" || kw == "JOIN" {
-                        // Skip whitespace to find table name
-                        let mut j = i + 1;
-                        while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
-                            j += 1;
-                        }
+            if let Token::Word(w) = &tokens[i] {
+                let kw = w.value.to_uppercase();
+                if kw == "FROM" || kw == "JOIN" {
+                    // Skip whitespace to find table name
+                    let mut j = i + 1;
+                    while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
+                        j += 1;
+                    }
 
-                        if j < tokens.len() {
-                            if let Token::Word(table_w) = &tokens[j] {
-                                let table_name = table_w.value.clone();
+                    if j < tokens.len() {
+                        if let Token::Word(table_w) = &tokens[j] {
+                            let table_name = table_w.value.clone();
 
-                                aliases.insert(table_name.clone(), table_name.clone());
+                            aliases.insert(table_name.clone(), table_name.clone());
 
-                                // Check for alias
-                                // Skip whitespace
-                                let mut k = j + 1;
-                                while k < tokens.len() && matches!(tokens[k], Token::Whitespace(_))
-                                {
-                                    k += 1;
-                                }
+                            // Check for alias
+                            // Skip whitespace
+                            let mut k = j + 1;
+                            while k < tokens.len() && matches!(tokens[k], Token::Whitespace(_)) {
+                                k += 1;
+                            }
 
-                                let mut alias = None;
-                                if k < tokens.len() {
-                                    match &tokens[k] {
-                                        Token::Word(w2) => {
-                                            if w2.value.to_uppercase() == "AS" {
-                                                // Skip whitespace
-                                                let mut l = k + 1;
-                                                while l < tokens.len()
-                                                    && matches!(tokens[l], Token::Whitespace(_))
-                                                {
-                                                    l += 1;
-                                                }
-                                                if l < tokens.len() {
-                                                    if let Token::Word(w3) = &tokens[l] {
-                                                        alias = Some(w3.value.clone());
-                                                    }
-                                                }
-                                            } else {
-                                                // Implicit alias?
-                                                // Exclude keywords like WHERE, JOIN, ON, ORDER, GROUP, LIMIT
-                                                let next_kw = w2.value.to_uppercase();
-                                                if ![
-                                                    "WHERE", "JOIN", "INNER", "LEFT", "RIGHT",
-                                                    "FULL", "CROSS", "ON", "ORDER", "GROUP",
-                                                    "LIMIT", "HAVING", "SET", "ASC", "DESC", "AND",
-                                                    "OR",
-                                                ]
-                                                .contains(&next_kw.as_str())
-                                                {
-                                                    alias = Some(w2.value.clone());
-                                                }
+                            let mut alias = None;
+                            if k < tokens.len() {
+                                if let Token::Word(w2) = &tokens[k] {
+                                    if w2.value.to_uppercase() == "AS" {
+                                        // Skip whitespace
+                                        let mut l = k + 1;
+                                        while l < tokens.len()
+                                            && matches!(tokens[l], Token::Whitespace(_))
+                                        {
+                                            l += 1;
+                                        }
+                                        if l < tokens.len() {
+                                            if let Token::Word(w3) = &tokens[l] {
+                                                alias = Some(w3.value.clone());
                                             }
                                         }
-                                        _ => {}
+                                    } else {
+                                        // Implicit alias?
+                                        // Exclude keywords like WHERE, JOIN, ON, ORDER, GROUP, LIMIT
+                                        let next_kw = w2.value.to_uppercase();
+                                        if ![
+                                            "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "FULL",
+                                            "CROSS", "ON", "ORDER", "GROUP", "LIMIT", "HAVING",
+                                            "SET", "ASC", "DESC", "AND", "OR",
+                                        ]
+                                        .contains(&next_kw.as_str())
+                                        {
+                                            alias = Some(w2.value.clone());
+                                        }
                                     }
                                 }
+                            }
 
-                                if let Some(a) = alias {
-                                    aliases.insert(a, table_name);
-                                }
+                            if let Some(a) = alias {
+                                aliases.insert(a, table_name);
                             }
                         }
                     }
                 }
-                _ => {}
             }
             i += 1;
         }
