@@ -51,9 +51,9 @@ impl Repl {
         loop {
             // Determine prompt based on whether we're in a multi-line statement
             let prompt = if self.sql_buffer.is_empty() {
-                "sqlite> "
+                "rsqlite3> "
             } else {
-                "   ...> "
+                "     ...> "
             };
 
             // Read a line
