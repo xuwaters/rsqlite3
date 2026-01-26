@@ -469,6 +469,25 @@ impl SqlLspService {
         let last_idx = tokens.len();
         let last_token = get_prev_token(last_idx);
 
+        // Helper to check if we're in CREATE INDEX context
+        let is_create_index_context = || -> bool {
+            let mut found_index = false;
+            for token in tokens.iter().rev() {
+                if let Token::Word(w) = token {
+                    let kw = w.value.to_uppercase();
+                    if kw == "INDEX" {
+                        found_index = true;
+                    } else if kw == "CREATE" && found_index {
+                        return true;
+                    } else if kw == "JOIN" || kw == "FROM" || kw == "SELECT" {
+                        // We hit a different clause, not CREATE INDEX
+                        return false;
+                    }
+                }
+            }
+            false
+        };
+
         if let Some(token) = last_token {
             match token {
                 Token::Word(w) => {
@@ -477,7 +496,16 @@ impl SqlLspService {
                         "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE" => {
                             return SqlContext::TableContext
                         }
-                        "SELECT" | "WHERE" | "SET" | "ON" | "BY" | "HAVING" => {
+                        "ON" => {
+                            // "ON" can mean different things:
+                            // - CREATE INDEX ... ON table -> TableContext
+                            // - JOIN ... ON condition -> ColumnContext
+                            if is_create_index_context() {
+                                return SqlContext::TableContext;
+                            }
+                            return SqlContext::ColumnContext;
+                        }
+                        "SELECT" | "WHERE" | "SET" | "BY" | "HAVING" => {
                             return SqlContext::ColumnContext
                         }
                         "INSERT" => return SqlContext::InsertContext,
@@ -486,6 +514,11 @@ impl SqlLspService {
                     }
                 }
                 Token::Comma => {
+                    // Check if we're inside CREATE INDEX column list
+                    if is_create_index_context() {
+                        return SqlContext::ColumnContext;
+                    }
+
                     // Check what we are in a list of
                     // Scan backwards to find the start of the clause
                     let mut i = last_idx - 1; // Start before the comma (which is at last_idx-1 effectively if ignored whitespace, wait logic)
@@ -509,60 +542,95 @@ impl SqlLspService {
                             }
                             Token::LParen => {
                                 // Might be CREATE TABLE (..
-                                // Check token before LParen
-                                if let Some(t_prev) = get_prev_token(i) {
-                                    if let Token::Word(w_prev) = t_prev {
-                                        // table_name (
-                                        // check before table_name
-                                        // ... this is getting complicated for simple reverse scan.
-                                        // Let's stick to simple heuristics for now.
-                                    }
-                                }
+                                // Complex parenthesis context is handled in the full reverse scan below
                             }
                             _ => {}
                         }
                     }
                 }
                 Token::LParen => {
+                    // Check if we are in CREATE INDEX context
+                    // Pattern: CREATE INDEX ... ON tablename (
+                    if is_create_index_context() {
+                        return SqlContext::ColumnContext;
+                    }
                     // Check if we are in CREATE TABLE
                     // Backwards: LParen -> TableName -> TABLE -> CREATE
                     // Or: LParen -> VALUES -> ...
                     // Or: FunctionName -> LParen
-
-                    if let Some(prev) = get_prev_token(last_idx - 1) { // last_idx is out of bounds, so last meaningful is < last_idx.
-                         // Logic of get_prev_token is: searches < idx.
-                         // If tokens.len() is 10. last valid index is 9.
-                         // If last meaningful was at 9 (LParen).
-                         // We want to search < 9.
-
-                        // We need the index of the last token found.
-                        // Let's refactor to iterate tokens in reverse order with indices.
-                    }
+                    // Note: Complex parenthesis context detection is handled
+                    // in the full reverse scan below
                 }
                 _ => {}
             }
         }
 
         // Full reverse scan state machine
+        // We only scan a limited distance back to avoid matching keywords from much earlier clauses
         let mut tokens_rev = tokens
             .iter()
             .enumerate()
             .rev()
             .filter(|(_, t)| !matches!(t, Token::Whitespace(_)));
 
+        // Track how many tokens we've scanned to limit context search depth
+        let mut scan_count = 0;
+        const MAX_SCAN_DEPTH: usize = 10; // Don't look back more than ~10 meaningful tokens
+
+        // Track parenthesis depth to detect when we're inside parens
+        let mut paren_depth = 0;
+
         while let Some((idx, last)) = tokens_rev.next() {
+            scan_count += 1;
+            if scan_count > MAX_SCAN_DEPTH {
+                break;
+            }
+
             match last {
+                Token::RParen => {
+                    paren_depth += 1;
+                }
+                Token::LParen => {
+                    if paren_depth > 0 {
+                        paren_depth -= 1;
+                    } else {
+                        // We're at an unmatched opening paren
+                        // Check if this is CREATE INDEX context
+                        if is_create_index_context() {
+                            return SqlContext::ColumnContext;
+                        }
+                    }
+                }
                 Token::Word(w) => {
                     let kw = w.value.to_uppercase();
                     match kw.as_str() {
                         "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE" => {
                             return SqlContext::TableContext
                         }
-                        "SELECT" | "WHERE" | "SET" | "ON" | "BY" | "HAVING" => {
+                        "ON" => {
+                            // "ON" can mean different things:
+                            // - CREATE INDEX ... ON table -> TableContext (only when not inside parens)
+                            // - CREATE INDEX ... ON table (col...) -> ColumnContext (inside parens)
+                            // - JOIN ... ON condition -> ColumnContext
+                            if is_create_index_context() {
+                                // If we're inside parentheses, we want column context
+                                if paren_depth > 0 {
+                                    return SqlContext::ColumnContext;
+                                }
+                                return SqlContext::TableContext;
+                            }
+                            return SqlContext::ColumnContext;
+                        }
+                        "SELECT" | "WHERE" | "SET" | "BY" | "HAVING" => {
                             return SqlContext::ColumnContext
                         }
                         "AND" | "OR" => return SqlContext::ColumnContext,
                         "CREATE" => return SqlContext::Default,
+                        // After LIMIT (and its argument), we should be in Default context
+                        // to allow suggesting OFFSET, UNION, etc.
+                        "LIMIT" | "OFFSET" | "UNION" | "EXCEPT" | "INTERSECT" => {
+                            return SqlContext::Default
+                        }
                         _ => {
                             // Check if we are inside CREATE TABLE for column type suggestions
                             if self.is_inside_create_table(&tokens, idx) {
@@ -687,11 +755,45 @@ impl SqlLspService {
         let mut tokenizer = Tokenizer::new(&dialect, text);
         let tokens = tokenizer.tokenize().unwrap_or_default();
 
+        // Helper to check if we're in CREATE INDEX context at position i
+        let is_create_index_at = |pos: usize| -> bool {
+            // Look backwards from pos to find CREATE INDEX pattern
+            let mut found_index = false;
+            for j in (0..pos).rev() {
+                if let Token::Word(w) = &tokens[j] {
+                    let kw = w.value.to_uppercase();
+                    if kw == "INDEX" {
+                        found_index = true;
+                    } else if kw == "CREATE" && found_index {
+                        return true;
+                    } else if matches!(kw.as_str(), "FROM" | "JOIN" | "SELECT" | "WHERE") {
+                        return false;
+                    }
+                }
+            }
+            false
+        };
+
         let mut i = 0;
         while i < tokens.len() {
             if let Token::Word(w) = &tokens[i] {
                 let kw = w.value.to_uppercase();
-                if kw == "FROM" || kw == "JOIN" {
+                // Handle CREATE INDEX ... ON tablename
+                if kw == "ON" && is_create_index_at(i) {
+                    // Skip whitespace to find table name
+                    let mut j = i + 1;
+                    while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
+                        j += 1;
+                    }
+                    if j < tokens.len() {
+                        if let Token::Word(table_w) = &tokens[j] {
+                            let table_name = table_w.value.clone();
+                            aliases.insert(table_name.clone(), table_name);
+                        }
+                    }
+                }
+                // Handle FROM and JOIN clauses
+                else if kw == "FROM" || kw == "JOIN" {
                     // Skip whitespace to find table name
                     let mut j = i + 1;
                     while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
@@ -791,14 +893,23 @@ impl SqlLspService {
             // If strictly resolving, we only look for the table.
             // If the qualifier matches a table name directly, use it.
             // If it matches an alias, use the mapped table.
-            let table_name = aliases.get(&qual_name).cloned().or_else(|| {
-                // If not found in aliases scan, maybe it IS a table name that is cached but not in FROM clause (less likely valid SQL but good for completion)
-                if self.cached_tables.iter().any(|t| t == &qual_name) {
-                    Some(qual_name.clone())
-                } else {
-                    None
-                }
-            });
+            let table_name = aliases
+                .get(&qual_name)
+                .cloned()
+                .or_else(|| {
+                    // Also check case-insensitively against aliases
+                    aliases
+                        .iter()
+                        .find(|(k, _)| k.to_lowercase() == qual_name.to_lowercase())
+                        .map(|(_, v)| v.clone())
+                })
+                .or_else(|| {
+                    // If not found in aliases scan, maybe it IS a table name that is cached but not in FROM clause (less likely valid SQL but good for completion)
+                    self.cached_tables
+                        .iter()
+                        .find(|t| t.to_lowercase() == qual_name.to_lowercase())
+                        .cloned()
+                });
 
             if let Some(table) = table_name {
                 let mut items = Vec::new();
@@ -809,6 +920,10 @@ impl SqlLspService {
                     }
                 }
                 return items;
+            } else {
+                // Unknown qualifier - return empty list rather than falling through
+                // This is a dot completion with an unresolved table/alias
+                return Vec::new();
             }
         }
 
