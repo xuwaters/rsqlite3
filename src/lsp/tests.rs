@@ -79,6 +79,87 @@ fn create_test_service() -> SqlLspService {
     )
 }
 
+fn create_test_service_with_indexes() -> SqlLspService {
+    SqlLspService::with_cache_and_indexes(
+        vec![
+            "users".to_string(),
+            "orders".to_string(),
+            "products".to_string(),
+        ],
+        vec![
+            (
+                "users".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "users".to_string(),
+                "name".to_string(),
+                "TEXT".to_string(),
+                false,
+                false,
+            ),
+            (
+                "users".to_string(),
+                "email".to_string(),
+                "TEXT".to_string(),
+                false,
+                true,
+            ),
+            (
+                "orders".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "orders".to_string(),
+                "user_id".to_string(),
+                "INTEGER".to_string(),
+                false,
+                false,
+            ),
+            (
+                "orders".to_string(),
+                "total".to_string(),
+                "REAL".to_string(),
+                false,
+                true,
+            ),
+            (
+                "products".to_string(),
+                "id".to_string(),
+                "INTEGER".to_string(),
+                true,
+                false,
+            ),
+            (
+                "products".to_string(),
+                "name".to_string(),
+                "TEXT".to_string(),
+                false,
+                false,
+            ),
+            (
+                "products".to_string(),
+                "price".to_string(),
+                "REAL".to_string(),
+                false,
+                true,
+            ),
+        ],
+        vec![
+            "idx_users_email".to_string(),
+            "idx_users_name".to_string(),
+            "idx_orders_user_id".to_string(),
+            "idx_products_price".to_string(),
+        ],
+    )
+}
+
 fn create_test_db() -> rusqlite::Connection {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute(
@@ -1612,6 +1693,91 @@ fn test_completion_insert_into_column_list_orders() {
     assert!(
         labels.contains(&"user_id"),
         "Should suggest column 'user_id' for INSERT INTO orders (u, got: {:?}",
+        labels
+    );
+}
+
+// ============================================================================
+// DROP INDEX Completion Tests
+// ============================================================================
+
+#[test]
+fn test_completion_drop_index_suggest_names() {
+    let service = create_test_service_with_indexes();
+    // "DROP INDEX idx" should suggest index names starting with "idx"
+    let completions = service.completion("DROP INDEX idx", Position::new(0, 14));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"idx_users_email"),
+        "Should suggest index 'idx_users_email' for DROP INDEX idx, got: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"idx_users_name"),
+        "Should suggest index 'idx_users_name' for DROP INDEX idx, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_drop_index_empty_prefix() {
+    let service = create_test_service_with_indexes();
+    // "DROP INDEX " should suggest all index names
+    let completions = service.completion("DROP INDEX ", Position::new(0, 11));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"idx_users_email") || labels.contains(&"idx_orders_user_id"),
+        "Should suggest index names after DROP INDEX, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_drop_index_if_exists() {
+    let service = create_test_service_with_indexes();
+    // "DROP INDEX IF EXISTS idx" should suggest index names
+    let completions = service.completion("DROP INDEX IF EXISTS idx", Position::new(0, 24));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"idx_users_email"),
+        "Should suggest index 'idx_users_email' for DROP INDEX IF EXISTS idx, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_drop_index_partial_match() {
+    let service = create_test_service_with_indexes();
+    // "DROP INDEX idx_users" should suggest indexes starting with "idx_users"
+    let completions = service.completion("DROP INDEX idx_users", Position::new(0, 20));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"idx_users_email"),
+        "Should suggest 'idx_users_email', got: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"idx_users_name"),
+        "Should suggest 'idx_users_name', got: {:?}",
+        labels
+    );
+    // Should not include idx_orders_user_id
+    assert!(
+        !labels.contains(&"idx_orders_user_id"),
+        "Should not suggest 'idx_orders_user_id' for prefix 'idx_users', got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_drop_index_suggests_if() {
+    let service = create_test_service_with_indexes();
+    // "DROP INDEX I" should suggest IF
+    let completions = service.completion("DROP INDEX I", Position::new(0, 12));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"IF"),
+        "Should suggest 'IF' for DROP INDEX I, got: {:?}",
         labels
     );
 }

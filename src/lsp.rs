@@ -211,6 +211,8 @@ enum SqlContext {
     InsertContext,
     /// Expecting a type (e.g. after column name in CREATE TABLE)
     TypeContext,
+    /// After DROP INDEX - suggest index names
+    IndexContext,
     /// Default context - suggest keywords and tables
     Default,
 }
@@ -227,6 +229,7 @@ pub struct SqlLspService {
     cached_tables: Vec<String>,
     cached_columns: Vec<ColumnInfo>,
     cached_create_sqls: Vec<(String, String)>, // (table, create_sql)
+    cached_indexes: Vec<String>,
 }
 
 impl SqlLspService {
@@ -236,6 +239,7 @@ impl SqlLspService {
             cached_tables: Vec::new(),
             cached_columns: Vec::new(),
             cached_create_sqls: Vec::new(),
+            cached_indexes: Vec::new(),
         }
     }
 
@@ -244,6 +248,16 @@ impl SqlLspService {
     pub fn with_cache(
         tables: Vec<String>,
         columns: Vec<(String, String, String, bool, bool)>, // (table, name, type, pk, nullable)
+    ) -> Self {
+        Self::with_cache_and_indexes(tables, columns, Vec::new())
+    }
+
+    /// Create an LSP service with pre-populated caches including indexes (useful for testing).
+    #[cfg(test)]
+    pub fn with_cache_and_indexes(
+        tables: Vec<String>,
+        columns: Vec<(String, String, String, bool, bool)>, // (table, name, type, pk, nullable)
+        indexes: Vec<String>,
     ) -> Self {
         let cached_columns = columns
             .into_iter()
@@ -261,6 +275,7 @@ impl SqlLspService {
             cached_tables: tables,
             cached_columns,
             cached_create_sqls: Vec::new(),
+            cached_indexes: indexes,
         }
     }
 
@@ -289,6 +304,18 @@ impl SqlLspService {
                     self.cached_create_sqls
                         .push((table.clone(), schema.create_sql));
                 }
+            }
+        }
+
+        // Get all indexes
+        self.cached_indexes.clear();
+        let mut stmt =
+            conn.prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for name in rows.flatten() {
+            // Skip auto-generated indexes (sqlite_autoindex_*)
+            if !name.starts_with("sqlite_autoindex_") {
+                self.cached_indexes.push(name);
             }
         }
 
@@ -525,6 +552,28 @@ impl SqlLspService {
             false
         };
 
+        // Helper to check if we're in DROP INDEX context
+        // Pattern: DROP INDEX [IF EXISTS] index_name
+        let is_drop_index_context = || -> bool {
+            let mut found_index = false;
+            for token in tokens.iter().rev() {
+                if let Token::Word(w) = token {
+                    let kw = w.value.to_uppercase();
+                    if kw == "INDEX" {
+                        found_index = true;
+                    } else if kw == "DROP" && found_index {
+                        return true;
+                    } else if kw == "IF" || kw == "EXISTS" {
+                        // These are allowed between DROP INDEX and index name
+                        continue;
+                    } else if kw == "CREATE" || kw == "FROM" || kw == "SELECT" {
+                        return false;
+                    }
+                }
+            }
+            false
+        };
+
         if let Some(token) = last_token {
             match token {
                 Token::Word(w) => {
@@ -542,12 +591,29 @@ impl SqlLspService {
                             }
                             return SqlContext::ColumnContext;
                         }
+                        "INDEX" => {
+                            // "INDEX" after DROP -> suggest index names
+                            if is_drop_index_context() {
+                                return SqlContext::IndexContext;
+                            }
+                        }
+                        "EXISTS" => {
+                            // "EXISTS" after DROP INDEX IF -> suggest index names
+                            if is_drop_index_context() {
+                                return SqlContext::IndexContext;
+                            }
+                        }
                         "SELECT" | "WHERE" | "SET" | "BY" | "HAVING" => {
                             return SqlContext::ColumnContext
                         }
                         "INSERT" => return SqlContext::InsertContext,
                         "AND" | "OR" => return SqlContext::ColumnContext,
-                        _ => {}
+                        _ => {
+                            // Check if we're typing an index name after DROP INDEX
+                            if is_drop_index_context() {
+                                return SqlContext::IndexContext;
+                            }
+                        }
                     }
                 }
                 Token::Comma => {
@@ -1111,6 +1177,27 @@ impl SqlLspService {
                     "CHECK",
                     "AUTOINCREMENT",
                 ] {
+                    if kw.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem::keyword(kw));
+                    }
+                }
+            }
+            SqlContext::IndexContext => {
+                // Suggest index names
+                for index in &self.cached_indexes {
+                    if index.to_lowercase().starts_with(&prefix_lower) {
+                        items.push(CompletionItem {
+                            label: index.clone(),
+                            kind: CompletionItemKind::Table, // Use Table kind for indexes
+                            detail: Some("index".to_string()),
+                            documentation: None,
+                            insert_text: None,
+                        });
+                    }
+                }
+
+                // Also suggest IF EXISTS for DROP INDEX IF EXISTS
+                for kw in ["IF", "EXISTS"] {
                     if kw.to_lowercase().starts_with(&prefix_lower) {
                         items.push(CompletionItem::keyword(kw));
                     }
