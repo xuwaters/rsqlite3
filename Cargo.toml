@@ -1,6 +1,6 @@
 [package]
 name = "rsqlite3"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "A drop-in replacement for sqlite3 CLI with enhanced features"
 authors = ["Wei Xu"]
