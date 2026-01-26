@@ -488,6 +488,43 @@ impl SqlLspService {
             false
         };
 
+        // Helper to check if we're in INSERT INTO column list context
+        // Pattern: INSERT INTO tablename (column_list)
+        let is_insert_into_column_list_context = || -> bool {
+            let mut paren_depth = 0;
+            let mut found_lparen = false;
+            let mut found_into = false;
+
+            for token in tokens.iter().rev() {
+                match token {
+                    Token::RParen => {
+                        paren_depth += 1;
+                    }
+                    Token::LParen => {
+                        if paren_depth > 0 {
+                            paren_depth -= 1;
+                        } else {
+                            found_lparen = true;
+                        }
+                    }
+                    Token::Word(w) if found_lparen => {
+                        let kw = w.value.to_uppercase();
+                        if kw == "INTO" {
+                            found_into = true;
+                        } else if kw == "INSERT" && found_into {
+                            return true;
+                        } else if kw == "VALUES" || kw == "SELECT" || kw == "FROM" {
+                            // VALUES ( ... ) is not column list context
+                            return false;
+                        }
+                    }
+                    Token::Whitespace(_) => continue,
+                    _ => {}
+                }
+            }
+            false
+        };
+
         if let Some(token) = last_token {
             match token {
                 Token::Word(w) => {
@@ -516,6 +553,11 @@ impl SqlLspService {
                 Token::Comma => {
                     // Check if we're inside CREATE INDEX column list
                     if is_create_index_context() {
+                        return SqlContext::ColumnContext;
+                    }
+
+                    // Check if we're inside INSERT INTO column list
+                    if is_insert_into_column_list_context() {
                         return SqlContext::ColumnContext;
                     }
 
@@ -552,6 +594,11 @@ impl SqlLspService {
                     // Check if we are in CREATE INDEX context
                     // Pattern: CREATE INDEX ... ON tablename (
                     if is_create_index_context() {
+                        return SqlContext::ColumnContext;
+                    }
+                    // Check if we are in INSERT INTO column list context
+                    // Pattern: INSERT INTO tablename (
+                    if is_insert_into_column_list_context() {
                         return SqlContext::ColumnContext;
                     }
                     // Check if we are in CREATE TABLE
@@ -599,6 +646,10 @@ impl SqlLspService {
                         if is_create_index_context() {
                             return SqlContext::ColumnContext;
                         }
+                        // Check if this is INSERT INTO column list context
+                        if is_insert_into_column_list_context() {
+                            return SqlContext::ColumnContext;
+                        }
                     }
                 }
                 Token::Word(w) => {
@@ -637,13 +688,6 @@ impl SqlLspService {
                                 return SqlContext::TypeContext;
                             }
                         }
-                    }
-                }
-                Token::LParen => {
-                    // Check if inside CREATE TABLE (e.g. at start of column definition)
-                    if self.is_inside_create_table(&tokens, idx) {
-                        // Could be start of column def, but usually we wait for name.
-                        // However, we might fallback to default.
                     }
                 }
                 _ => {}
@@ -789,6 +833,34 @@ impl SqlLspService {
                         if let Token::Word(table_w) = &tokens[j] {
                             let table_name = table_w.value.clone();
                             aliases.insert(table_name.clone(), table_name);
+                        }
+                    }
+                }
+                // Handle INSERT INTO tablename
+                else if kw == "INTO" {
+                    // Check if previous non-whitespace token is INSERT
+                    let mut is_insert = false;
+                    for j in (0..i).rev() {
+                        match &tokens[j] {
+                            Token::Whitespace(_) => continue,
+                            Token::Word(w2) if w2.value.eq_ignore_ascii_case("INSERT") => {
+                                is_insert = true;
+                                break;
+                            }
+                            _ => break,
+                        }
+                    }
+                    if is_insert {
+                        // Skip whitespace to find table name
+                        let mut j = i + 1;
+                        while j < tokens.len() && matches!(tokens[j], Token::Whitespace(_)) {
+                            j += 1;
+                        }
+                        if j < tokens.len() {
+                            if let Token::Word(table_w) = &tokens[j] {
+                                let table_name = table_w.value.clone();
+                                aliases.insert(table_name.clone(), table_name);
+                            }
                         }
                     }
                 }

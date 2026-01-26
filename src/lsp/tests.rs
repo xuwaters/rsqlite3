@@ -1559,3 +1559,59 @@ fn test_completion_drop_index() {
         "Should suggest IF after 'DROP INDEX IF'"
     );
 }
+
+// ============================================================================
+// INSERT INTO Column List Completion Tests
+// ============================================================================
+
+#[test]
+fn test_completion_insert_into_column_list() {
+    let service = create_test_service();
+    // "INSERT INTO users (n" should suggest column 'name' from users table
+    let completions = service.completion("INSERT INTO users (n", Position::new(0, 20));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"name"),
+        "Should suggest column 'name' for INSERT INTO users (n, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_insert_into_column_list_empty() {
+    let service = create_test_service();
+    // "INSERT INTO users (" should suggest all columns from users table
+    let completions = service.completion("INSERT INTO users (", Position::new(0, 19));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"id") || labels.contains(&"name") || labels.contains(&"email"),
+        "Should suggest users columns after INSERT INTO users (, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_insert_into_column_list_multiple() {
+    let service = create_test_service();
+    // "INSERT INTO users (id, n" should suggest remaining columns
+    let completions = service.completion("INSERT INTO users (id, n", Position::new(0, 24));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"name"),
+        "Should suggest column 'name' after comma in INSERT column list, got: {:?}",
+        labels
+    );
+}
+
+#[test]
+fn test_completion_insert_into_column_list_orders() {
+    let service = create_test_service();
+    // Test with a different table
+    let completions = service.completion("INSERT INTO orders (u", Position::new(0, 21));
+    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.contains(&"user_id"),
+        "Should suggest column 'user_id' for INSERT INTO orders (u, got: {:?}",
+        labels
+    );
+}
